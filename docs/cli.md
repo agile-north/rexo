@@ -29,7 +29,7 @@ The packaged CLI is `rx`. Invoke commands from the repository root. This page de
 | `rx explain <command> [--json]` | Effective command metadata, usage, arguments/options, examples and configured steps |
 | `rx graph <command> --format text\|json\|mermaid` | Step graph without shell bodies |
 | `rx ui` | Interactive command browser, input entry and execution |
-| `rx completion bash\|zsh\|fish\|powershell` | Generate a shell completion script |
+| `rx completion bash\|zsh\|fish\|powershell` | Generate a basic shell completion script for single-token names |
 | `rx capabilities [--json]` | Supported runtime capability contract |
 | `rx policies list` | List embedded policy templates |
 | `rx policies show <name>` | Inspect an embedded policy |
@@ -45,7 +45,7 @@ Inspection is not command execution. It can still load config and policy sources
 | `rx config sources` | Configuration sources |
 | `rx config resolved [--provenance]` | Effective config; provenance adds redacted source information |
 | `rx config explain <property.path>` | Inspect effective property and applicable source layers with redaction |
-| `rx config materialize` | Write a materialized merged configuration |
+| `rx config materialize` | Materialize provider files (currently creates missing `GitVersion.yml` for the configured GitVersion provider); supports dry-run |
 | `rx environment resolve --json` | Explain environment selection |
 | `rx secrets doctor` / `rx secrets preflight` | Check configured secret resolution; may contact secret providers |
 | `rx update` | Refresh remote policy content lock |
@@ -69,7 +69,8 @@ See [configuration reference](configuration/README.md), [secrets](configuration/
 | `--with-instructions` | Include consumer AI instructions |
 | `--instructions-path <path>` | Custom repo-relative instruction path |
 | `--detect` / `--dry-run` | Preview initialization |
-| `--force` | Overwrite existing config in the selected location |
+| `--force` | Overwrite existing starter config; only superseded same-slot variants are removed |
+| `--location .rexo` | Compatibility option; init always writes under `.rexo/` (also accepts `rexo`) |
 
 Use [getting started](getting-started.md) for examples. Review generated files before running release commands.
 

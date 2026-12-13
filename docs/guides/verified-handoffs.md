@@ -15,6 +15,7 @@ commands:
   prepare:
     description: Build and seal an unpublished release
     steps:
+      - uses: builtin:resolve-version
       - id: completed-release
         command: release
         with:
@@ -30,6 +31,7 @@ commands:
   verify handoff:
     description: Verify the original release outputs
     steps:
+      - uses: builtin:resolve-version
       - uses: builtin:verify-artifact-handoff
         with:
           path: artifacts/handoff.json
@@ -41,19 +43,22 @@ commands:
         default: false
         description: Explicit publication confirmation
     steps:
+      - uses: builtin:resolve-version
       - uses: builtin:push-artifact-handoff
         with:
           path: artifacts/handoff.json
           confirm: "{{options.confirm}}"
 ```
 
-`prepare` captures the completed nested release's manifest and verifies its inventory. It must succeed in a non-dry-run invocation before the receipt is used. Retain the manifest, receipt and exact output files; protect their storage from untrusted changes. Use consistent repository-relative paths.
+Each entry point resolves the version before sealing or verification; the runtime requires a resolved version matching the captured release. `prepare` captures the completed nested release's manifest and verifies its inventory. It must succeed in a non-dry-run invocation before the receipt is used. Retain the manifest, receipt and exact output files; protect their storage from untrusted changes. Use consistent repository-relative paths.
 
 ```bash
 rx prepare
 rx verify handoff
 rx publish handoff --confirm
 ```
+
+This example uses the default artifact group. For a named group or all groups, declare the group-selection options on each entry point, forward them to the delegated release, and use the same selection throughout. See [artifact groups](../builtins/artifacts.md#artifact-groups).
 
 The final command is for providers supporting verified publication only. Test against a controlled destination first; ordinary push policies, credential requirements and publication gates still apply. A dry-run verifies evidence and simulates publication, not arbitrary shell steps in custom commands.
 

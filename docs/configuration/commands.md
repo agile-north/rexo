@@ -70,8 +70,7 @@ merge rule to inherit metadata. Set `documentation: ""` or `examples: []` to exp
 clear inherited content **when that layer has metadata precedence**. For example, a child using
 `append` cannot clear non-null base metadata just by supplying an empty value; `append` prefers
 the base metadata. Step-operation merges prefer explicitly supplied child metadata. These empty
-values are retained by serialization and config materialization. Examples are display-only invocation strings and are not validated or
-executed. Most configured commands that share a CLI root name must use
+values are retained by serialization and effective configuration materialization. Examples are display-only invocation strings; they are not validated or executed. Most configured commands that share a CLI root name must use
 `rx run <command>`; `rx restore` continues to verify policy sources against the lockfile.
 `rx version` is the compatibility exception: it runs a configured or inherited `version`
 command when one exists, otherwise it prints the Rexo tool version. `rx run version`

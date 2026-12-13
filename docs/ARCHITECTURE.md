@@ -10,7 +10,7 @@ Rexo is a modular .NET 10 repository command runtime. It composes declarative co
 | `src/Configuration` | Config discovery, YAML conversion, schema/capability validation, inheritance, composition and typed models. `CommandDocumentationFormatter` builds usage and formats argument/option metadata. |
 | `src/Execution` | `CliCommandRouting`, `CommandRegistry`, `DefaultCommandExecutor`, `ConfigCommandLoader`, `StepExecutor`, shell execution and builtin modules. |
 | `src/Core` | Domain models and provider/execution abstractions; no project references. |
-| `src/Policies` | Embedded policies, policy source resolution, remote content verification and lock handling. |
+| `src/Policies` | Embedded policies and policy source implementations; CLI policy source/lock orchestration also lives in `src/Cli/PolicySourceLoader.cs`. |
 | `src/Templating` | Rendering variables, filters and conditional expressions against execution context. |
 | `src/Versioning` | Explicitly registered version providers; auto detection and tool/container fallback. |
 | `src/Artifacts` / `src/Artifacts.*` | Artifact lifecycle orchestration, shared auth and provider-specific build/tag/push operations. |

@@ -227,6 +227,7 @@ artifacts within one Rexo invocation, a separate command can delegate to it:
 commands:
   prepare:
     steps:
+      - uses: builtin:resolve-version
       - id: completed-release
         command: release
         with:
@@ -245,7 +246,7 @@ The captured manifest represents the completed nested release, not the enclosing
 command. Sealing rejects a failed, skipped or uncaptured release and then applies
 all the ordinary unpublished-run and artifact verification gates. The release
 and subsequent steps share the invocation's version cache; this does not enable
-publication. Configure the release itself to avoid pushing until separately approved.
+publication. Separate verification and publication commands must resolve the current version before invoking the handoff primitives. Configure the release itself to avoid pushing until separately approved.
 The manifest and handoff paths must differ. Only consume either output after a
 successful non-dry-run invocation; a failed or dry-run invocation may leave
 older files in place.

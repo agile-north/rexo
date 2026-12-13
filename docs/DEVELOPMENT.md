@@ -172,7 +172,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full layer diagram and dependency
 
    public sealed class MyVersionProvider : IVersionProvider
    {
-       public Task<VersionResult> ResolveAsync(VersioningConfig config, ExecutionContext context, CancellationToken ct)
+       public Task<VersionResult> ResolveAsync(VersioningConfig config, Rexo.Core.Models.ExecutionContext context, CancellationToken ct)
        {
            // Resolve the actual version and source revision using config and context.
            throw new NotImplementedException(); // Replace with the provider implementation.

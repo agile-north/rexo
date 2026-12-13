@@ -95,7 +95,7 @@ Each step uses exactly one of:
 
 | Variable | Value |
 | --- | --- |
-| `{{args.<name>}}` | CLI positional/named argument |
+| `{{args.<name>}}` | CLI positional argument mapped to its declared name |
 | `{{options.<name>}}` | CLI option flag |
 | `{{env.<VAR>}}` | Environment variable |
 | `{{version.semVer}}` | Resolved semantic version |
@@ -219,7 +219,7 @@ prints the tool version. Use `rx config explain versioning.provider` for provide
 For verified artifact handoffs, use `builtin:seal-artifact-handoff`, `builtin:verify-artifact-handoff`
 and `builtin:push-artifact-handoff` only with supported providers. NuGet and generic support
 verified publication; Docker OCI archive mode is verification-only and cannot publish.
-Do not rebuild or rediscover outputs during verified publication; retain the original evidence,
+Resolve the current version before sealing, verifying or publishing a handoff. Do not rebuild or rediscover outputs during verified publication; retain the original evidence,
 receipt and files, and apply all publication gates. See the [provider capability matrix](https://github.com/agile-north/rexo/blob/release/next/docs/artifacts/README.md) and [handoff guide](https://github.com/agile-north/rexo/blob/release/next/docs/guides/verified-handoffs.md).
 
 `rx check` does not build, publish, deploy, or resolve secret values. Use `rx secrets preflight`

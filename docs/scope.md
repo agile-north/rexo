@@ -1,5 +1,7 @@
 # `rx` CLI – Comprehensive Build Plan
 
+> **Historical design record.** This is the original proposed scope, retained for context. It contains old names, proposed interfaces and future-tense features that may now be implemented or superseded. Do not use it as the current CLI or configuration contract. Start with the [documentation index](README.md), [architecture](ARCHITECTURE.md) and [current roadmap](ROADMAP.md).
+
 ## 1. Product Summary
 
 `rx` is a repository-native automation CLI.

@@ -41,9 +41,8 @@ through documented `vars`, without overriding the policy's commands:
 
 Policies declare their defaults in their own `vars` (and `containers`) sections. These are
 deep-merged **underneath** your repository config, so you only set the keys you want to change and
-your repository always wins. A policy may define any section a repository config can (`vars`,
-`settings`, `containers`, `outputs`, `runtime`, `versioning`, `secrets`, `extends`, …); policy values
-are only ever defaults.
+your repository wins over separate policy defaults. A policy may define shared sections (`vars`,
+`settings`, `containers`, `outputs`, `runtime`, `versioning`, `secrets`, `extends`, commands and aliases) subject to its distinct [policy schema](../../policy.schema.json). Embedded command composition uses the documented [merge rules](../configuration/commands.md#command-merge-and-step-operations).
 
 The `post-push` template in this family is intentionally composable by name. It uses
 `merge: append`, so the `extends` order determines the final step sequence and merged

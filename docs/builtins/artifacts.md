@@ -217,7 +217,7 @@ It does not invoke build/test/pack. Configured post-push hooks must be gated sep
 `builtin:verify-artifact-handoff` accepts `with.path` and performs the same inventory,
 identity and provider checks without attempting publication.
 
-Consumers can configure separate seal/publish stages with these primitives.
+Consumers can configure separate seal/publish stages with these primitives. See the [consumer handoff walkthrough](../guides/verified-handoffs.md).
 This repository uses the normal single-job release lifecycle instead.
 
 To run a completed `release`, persist its run manifest, and seal and verify its

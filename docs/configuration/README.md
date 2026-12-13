@@ -365,14 +365,28 @@ Merge behavior:
   are replaced.
 - `containers` registries merge by name, field by field (child wins).
 
+### Configuration layer precedence
+
+| Layer (lower to higher) | Contribution |
+| --- | --- |
+| Config-declared `policySources` | Remote policy defaults and commands. |
+| `REXO_POLICY_SOURCES` | Environment-declared policy sources merged over config-declared sources. |
+| Discovered local `policy.*` | Local policy merged over remote sources. |
+| Repository configuration | Effective repo config including its `extends` graph; repository defaults/commands/aliases win over the separate policy layer. |
+| CLI `--set` | Overrides effective base configuration for the invocation. |
+| Selected environment | Additional overlay for commands opting in with `usesEnvironment: true`. |
+| Reapplied CLI `--set` | Highest precedence in the selected environment view. |
+
+This describes runtime layer ordering, not a universal deep merge for every property. Command composition within `extends` and policy merges has its own rules; option objects are replaced by key, and scalars/arrays generally replace rather than concatenate. See [commands](commands.md#command-merge-and-step-operations), [environment overlays](environments.md), and [CLI overrides](overrides.md). Use `rx config resolved --provenance` or `rx config explain <path>` for declared source information; these are not exact field-ownership reports.
+
 ### Policy parity: policies supply defaults
 
-Policies (embedded, local `policy.json`, or `policySources`) may declare the same sections a
-repository config can: `vars`, `settings`, `containers`, `outputs`, `runtime`, `versioning`,
+Policies (embedded, local policy files, or `policySources`) may declare shared sections of the
+repository contract: `vars`, `settings`, `containers`, `outputs`, `runtime`, `versioning`,
 `secrets`, and their own `extends`. Policy values are **only defaults** — they are layered underneath
 the repository config, and the repository always wins. This is how stack policies such as
 `embedded:dotnet` ship opt-in switches (e.g. `vars.dotnet.analyze.sarif.enabled: false`) that you
-flip in your own config without overriding the policy's commands.
+flip in your own config without overriding the policy's commands. Policies use their own [schema](../../policy.schema.json), not every repository property is valid in a policy.
 
 ### Minimal-by-default lifecycle
 

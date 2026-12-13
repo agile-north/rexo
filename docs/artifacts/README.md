@@ -52,7 +52,7 @@ push policies. Docker OCI archive mode expressly refuses publication, including 
 push; standard Docker push applies to its normal image mode. NuGet handoff requires
 fresh exact output paths, including symbols when enabled. A local file hash is not a
 remote registry digest; verified publication does not attest the remote registry's state.
-See the [provider implementation guide](verified-handoff-providers.md).
+See the [consumer handoff walkthrough](../guides/verified-handoffs.md) and [provider implementation guide](verified-handoff-providers.md).
 
 ## Artifact lifecycle groups
 

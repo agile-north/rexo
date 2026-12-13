@@ -1,176 +1,88 @@
 # Architecture
 
-Rexo is a modular .NET 10 solution with a small CLI kernel and a configuration-driven
-execution engine. See [scope.md](scope.md) for the full product specification and
-[AGENTS.md](../AGENTS.md) for the AI-agent-friendly technical reference.
+Rexo is a modular .NET 10 repository command runtime. It composes declarative configuration, registered command handlers, a step execution engine and explicit provider registries. This is the current implementation overview; see the [CLI contract](cli.md), [configuration reference](configuration/README.md) and [roadmap](ROADMAP.md) for user behavior and remaining limitations.
 
----
+## Components
 
-## Layer Map
-
-```text
-┌─────────────────────────────────────────────────────┐
-│  CLI  (src/Cli)                                     │
-│  Program.cs — arg parse, multi-word resolve, output │
-└────────────────────┬────────────────────────────────┘
-                     │
-┌────────────────────▼────────────────────────────────┐
-│  Configuration  (src/Configuration)                 │
-│  RepoConfigurationLoader — load, schema-validate    │
-│  Models — RepoConfig, CommandConfig, StepDefinition │
-└────────────────────┬────────────────────────────────┘
-                     │
-┌────────────────────▼────────────────────────────────┐
-│  Execution  (src/Execution)                         │
-│  CommandRegistry — maps name → ICommandHandler      │
-│  DefaultCommandExecutor — dispatch + error boundary │
-│  ConfigCommandLoader — builds handlers from config  │
-│  StepExecutor — runs steps, threads ExecutionContext│
-│  ShellRunner — spawns processes for `run` steps     │
-│  BuiltinRegistry — `uses:` step dispatch            │
-│  BuiltinCommandRegistration — wires built-ins       │
-└────────┬───────────┬──────────┬─────────────────────┘
-         │           │          │
-┌────────▼──┐ ┌──────▼──┐ ┌─────▼────────────────────┐
-│Versioning │ │Artifacts│ │Policy command overlays   │
-│fixed/env/ │ │docker/  │ │dotnet/node/etc test,     │
-│gitversion/│ │compose/ │ │analyze, verify behavior  │
-│minver/nbgv│ │nuget/   │ └──────────────────────────┘
-│git/auto   │ │helm*/   │
-└───────────┘ │npm/pypi/ │
-              │maven/    │
-              │gradle/   │
-              │rubygems/ │
-              │terraform/│
-              │generic   │
-              └──────────┘
-                     │
-┌────────────────────▼────────────────────────────────┐
-│  Core  (src/Core)  — zero project references        │
-│  Abstractions: ICommandExecutor, IStepExecutor,     │
-│    ITemplateRenderer, IVersionProvider,             │
-│    IArtifactProvider, IPolicySource                 │
-│  Models: ExecutionContext, CommandResult, StepResult│
-│    VersionResult, RunManifest, CommandInvocation    │
-└─────────────────────────────────────────────────────┘
-```
-
-Support services used by the runtime:
-
-- `src/Git` — branch/SHA/remote/clean via `git` CLI
-- `src/Ci` — detects GitHub Actions, Azure DevOps, GitLab, Bitbucket from env vars
-- `src/Templating` — `{{variable | filter}}` interpolation in step `run` strings
-- `src/Ui` — Spectre.Console rich output for all result types
-- `src/Policies` — policy source and embedded-template support for policy-provided defaults and commands
-
----
-
-## Request Lifecycle
+| Component | Responsibility |
+| --- | --- |
+| `src/Cli` | `Program` handles global options, routing, invocation and output; `CliBootstrapper` and `ConfigBuilder` compose the effective runtime and provider registrations. |
+| `src/Configuration` | Config discovery, YAML conversion, schema/capability validation, inheritance, composition and typed models. `CommandDocumentationFormatter` builds usage and formats argument/option metadata. |
+| `src/Execution` | `CliCommandRouting`, `CommandRegistry`, `DefaultCommandExecutor`, `ConfigCommandLoader`, `StepExecutor`, shell execution and builtin modules. |
+| `src/Core` | Domain models and provider/execution abstractions; no project references. |
+| `src/Policies` | Embedded policies, policy source resolution, remote content verification and lock handling. |
+| `src/Templating` | Rendering variables, filters and conditional expressions against execution context. |
+| `src/Versioning` | Explicitly registered version providers; auto detection and tool/container fallback. |
+| `src/Artifacts` / `src/Artifacts.*` | Artifact lifecycle orchestration, shared auth and provider-specific build/tag/push operations. |
+| `src/Git` / `src/Ci` | Source revision, branch and CI context detection. |
+| `src/Ui` / `src/Tui` | Console result rendering and interactive command browsing/execution. |
 
 ```text
-rx branch feature my-change
-        │
-        ▼
-Program.ExecuteAsync
-  1. Parse global flags (--json, --json-file, --verbose, --debug, --quiet/-q)
-  2. Load the discovered Rexo config (YAML or JSON) → RepoConfigurationLoader
-      a. Validate $schema + schemaVersion metadata
-      b. NJsonSchema validation against embedded schema (or local `rexo.schema.json` / `policy.schema.json`)
-       c. JsonSerializer.Deserialize<RepoConfig>
-       d. Resolve `extends` chain (breadth-first merge, child wins, circular detection)
-  3. Build service graph (BuildServicesAsync)
-       a. BuiltinCommandRegistration.CreateDefault(config, configPath)
-       b. ConfigCommandLoader.LoadInto(registry, config, ...)
-  4. Multi-word resolve: "branch feature" → command, "my-change" → arg
-  5. DefaultCommandExecutor.ExecuteAsync("branch feature", invocation)
-       a. CommandRegistry lookup → ICommandHandler
-       b. StepExecutor: run step groups (sequential or parallel)
-            - Consecutive `parallel: true` steps run via Task.WhenAll
-            - "run" steps: ShellRunner.RunAsync (template-expanded shell cmd)
-              · stdout captured via outputPattern (regex named groups)
-              · stdout written to outputFile if configured
-            - "uses" steps: BuiltinRegistry.DispatchAsync
-            - "command" steps: recursive executor dispatch
-       c. ExecutionContext accumulates step outputs + VersionResult
-  6. CommandResult → ConsoleRenderer (rich or JSON)
-  7. Return exit code
+CLI / interactive UI
+       │
+       ▼
+effective configuration + registered command handlers
+       │
+       ▼
+execution / templating / policy composition
+       │
+       ├── version providers
+       ├── artifact providers and shared auth
+       ├── secret resolution
+       └── shell / container execution
+       │
+       ▼
+results, manifests and CI emission
 ```
 
----
+This is a conceptual flow, not a literal project-reference diagram. The project files are authoritative for dependency edges. `Core` has no project references; provider and runtime projects consume its abstractions. The CLI composes the concrete registries.
 
-## Key Design Decisions
+## Configuration and invocation lifecycle
 
-### `Core` has zero project references
+1. `Program.ExecuteAsync` parses global arguments and identifies the root route using `CliCommandRouting`.
+2. `CliBootstrapper.BuildServicesAsync` discovers and loads config through `ConfigBuilder` and `RepoConfigurationLoader`. YAML is converted to JSON; metadata, schemas and declared capabilities are validated before execution. Local inheritance and embedded policies compose using command merge rules.
+3. Remote policy sources (config then environment) and local policy are combined. Policy defaults sit underneath repository config; repository commands and aliases win over same-name entries from the separate policy layer.
+4. CLI overrides are applied. Source branch and execution environment are selected; a selected environment produces an additional configuration view. Commands explicitly opt into environment use via `usesEnvironment`; `requiresEnvironment` expresses a selection requirement. CLI overrides are reapplied over the environment view.
+5. The CLI creates registered built-in handlers and configured handlers/aliases. Configured names can be resolved independently of reserved root routes.
+6. The dispatcher handles CLI-only operations directly; configured invocation uses longest matching registered command prefixes and maps declared arguments and options. `rx run` is explicit registry execution. `rx version` prefers a configured version command when present; `rx restore` remains policy-lock verification.
+7. `DefaultCommandExecutor` dispatches the selected handler. `ConfigCommandLoader` normalizes the command, constructs execution context, applies command defaults and coordinates steps.
+8. `StepExecutor` evaluates conditions/dependencies and runs shell/container steps, built-in primitives or delegated commands; results accumulate in execution context. Configured secret resolution and provider authentication occur through their explicit runtime paths, not through documentation rendering.
+9. The result is rendered as console output or JSON. Explicit JSON sidecars, opt-in automatic manifests and CI emission follow their respective [output contracts](configuration/output-contract.md).
 
-`src/Core` only takes framework and built-in .NET packages. All abstractions live here,
-ensuring no circular deps and making the domain model independently testable.
+See [configuration composition](configuration/README.md#extends--config-merge-pipeline) and [environments](configuration/environments.md) for precedence and limits. Configuration provenance reports declarations and layer information; it is not exact field-level ownership.
 
-### Branding centralized in `Directory.Build.props`
+## Command registry and inspection
 
-```xml
-<ProductRootName>Rexo</ProductRootName>      <!-- → assembly Rexo.Cli etc. -->
-<CliToolCommandName>rx</CliToolCommandName>  <!-- → dotnet tool command    -->
-```
+`CommandRegistry` stores delegates taking a `CommandInvocation` and cancellation token, returning a `Task<CommandResult>`. Built-in and configured handlers are tracked separately; configured aliases also record their targets. `DefaultCommandExecutor` supports registry and explicit builtin dispatch. A CLI root route is not necessarily a registered handler.
 
-Project folder names are plain (`Cli/`, `Core/`); MSBuild derives full names.
+`BuiltinCommandRegistration` exposes CLI inspection; `CommandDocumentationFormatter` is shared by CLI explanation and the TUI for usage and metadata formatting. Optional `documentation`, `examples` and option descriptions survive config composition and normalization. They are static data, not templates or executable instructions. Inspection should never invoke the inspected steps. Config/policy loading can still be required for inspection.
 
-### Namespace
+Step-level `uses: builtin:...` primitives are distinct from CLI commands. `ConfigCommandLoader.RegisterBuiltins` composes implementations of `IConfigBuiltinModule` (artifact, Docker, versioning, configuration, reporting and other runtime primitives). Delegation through `command: ...` uses registered commands, not the CLI root router.
 
-Source files use `Rexo.*` namespaces matching the `Rexo.<FolderName>` assembly names
-derived by `Directory.Build.props`. New files should match the namespace already used in
-the target project.
+## Provider and trust boundaries
 
-### Schema versioning
+- `IVersionProvider` resolves a version against configuration and execution context.
+- `IArtifactProvider` builds, tags and pushes; provider-specific preflight and global push gates control publication.
+- `IPreparedArtifactProvider` optionally prepares and validates exact built outputs. `IPreparedArtifactPublisher` adds verified publication without rebuilding or rediscovery. Provider support is explicit; see the [capability matrix](artifacts/README.md#provider-capabilities) and [implementation contract](artifacts/verified-handoff-providers.md).
+- Secret providers and artifact authentication have explicit resolution paths. Redaction is not a sandbox; process arguments and custom shell steps may expose values if configured unsafely.
+- Remote policy content locks verify hashes, not signed provenance or immutable upstream retrieval. Do not treat trusted config as untrusted code isolation.
+- Provider registries are statically composed. Third-party in-process plugin loading is deliberately unsupported; see the [extension architecture decision](architecture/extensions.md).
 
-Config and policy schemas live at the repo root as `rexo.schema.json` and `policy.schema.json`. The loader validates the
-`$schema` URI and `schemaVersion` string before NJsonSchema structural validation.
-This allows future versions to ship new schema files (for example `rexo.schema.v2.json` and `policy.schema.v2.json`)
-while the loader rejects old configs cleanly.
+## Contracts and conventions
 
-### Multi-word command resolution
+The repository and policy schemas live at the root (`rexo.schema.json`, `policy.schema.json`). The schema version and runtime capability contract are distinct. Keep loader validation, schema definitions, runtime, examples and tests aligned.
 
-Config commands can have spaces in their names (`"branch feature"`). The CLI resolves
-by trying longest space-delimited prefixes first, allowing natural English-like
-invocations: `rx branch feature my-ticket`.
+Branding is centralized in `Directory.Build.props`: `ProductRootName` is Rexo and `CliToolCommandName` is rx. Source namespaces use `Rexo.*`, matching the derived assembly names. Project folders use short names.
 
----
+## Extension points
 
-## Project Dependency Graph
-
-```text
-Cli ──────────────────────────────────────────────────┐
-    └→ Configuration, Execution, Artifacts.Docker,       │
-      Artifacts.DockerCompose, Artifacts.Generic,       │
-      Artifacts.Gradle, Artifacts.Helm,                 │
-      Artifacts.Maven, Artifacts.Npm,                   │
-      Artifacts.NuGet, Artifacts.PyPi,                  │
-      Artifacts.RubyGems, Artifacts.Terraform,          │
-      Versioning, Ui                                    │
-                                                        │
-Execution ─────────────────────────────────────────────┤
-  └→ Core, Configuration, Templating, Versioning,      │
-  Artifacts, Git, Ci,                               │
-     Policies, Ui                                      │
-                                                        │
-Configuration ─────────────────────────────────────────┤
-  └→ Core                                              │
-                                                        │
-Versioning, Artifacts.* ───────────────────────────────┤
-  └→ Core                                              │
-                                                        │
-Core ─────────────────────────────────── (no deps) ────┘
-```
-
----
-
-## Extension Points
-
-| To add… | Implement… | Register in… |
+| To add | Implement | Register |
 | --- | --- | --- |
-| A new version provider | `IVersionProvider` | `VersionProviderRegistry.CreateDefault()` |
-| A new artifact type | `IArtifactProvider` | `CliBootstrapper.RegisterConfigCommands` |
-| A new built-in primitive | lambda in `ConfigCommandLoader.RegisterBuiltins` | `_builtinRegistry.Register("builtin:name", ...)` |
-| A new built-in CLI command | method in `BuiltinCommandRegistration` | `registry.Register("name", ...)` |
-| A new policy source | `IPolicySource` | (future — not wired yet) |
+| Version provider | `IVersionProvider` | `VersionProviderRegistry.CreateDefault()` |
+| Artifact provider | `IArtifactProvider` | provider registration and `CliBootstrapper.RegisterConfigCommands` |
+| Optional verified handoff/publication | `IPreparedArtifactProvider` / `IPreparedArtifactPublisher` | existing artifact provider; advertise only implemented capabilities |
+| Step primitive | `IConfigBuiltinModule` or existing appropriate module | `ConfigCommandLoader.RegisterBuiltins` |
+| Registered CLI handler | method/delegate in `BuiltinCommandRegistration` | `RegisterBuiltin`; root routing in `CliCommandRouting` and `Program` when needed |
+| Policy sources | existing policy source resolution path | `src/Policies` / CLI policy composition; do not assume dynamic plugin support |
 
-See [todo.md](todo.md) for the current implementation backlog.
+See the [development guide](DEVELOPMENT.md) for implementation and validation. See [AGENTS.md](../AGENTS.md) for contributor AI guidance. The original [scope](scope.md) and [checklist](todo.md) are historical records.

@@ -160,10 +160,11 @@ can override it for development.
 
 ```text
 CLI args
-  → Program.cs (global flag parse, multi-word command resolve)
+  → Program.cs / CliCommandRouting (global flags, reserved routes, multi-word resolution)
+  → CliBootstrapper (effective config, policy defaults, environment, registry)
   → DefaultCommandExecutor.ExecuteAsync(commandName, invocation)
   → CommandRegistry lookup
-  → ICommandHandler.ExecuteAsync(invocation, cancellationToken)
+  → registered handler delegate (invocation, cancellationToken)
      → For config commands: StepExecutor runs each StepDefinition
         → ShellRunner for `run` steps
         → BuiltinRegistry dispatch for `uses` steps
@@ -172,6 +173,12 @@ CLI args
   → CommandResult (exit code, outputs, step results, version)
   → ConsoleRenderer (rich output or JSON)
 ```
+
+### Command routing and documentation
+
+Use `CliCommandRouting` and the actual registry to reason about command resolution. CLI-only routes are not necessarily registered handlers. `rx version` prefers a registered configured version command; `rx restore` verifies policy locks and `rx run restore` invokes a configured toolchain restore. Preserve those contracts. `rx explain` and TUI usage derive from declared arguments/options using `CommandDocumentationFormatter`. Command `documentation`, `examples` and option descriptions are optional static metadata, not executable templates. Preserve them through converters, merge and normalization paths.
+
+See [CLI reference](docs/cli.md) and [command configuration](docs/configuration/commands.md).
 
 ### Multi-word command resolution
 
@@ -254,16 +261,18 @@ Filters (pipe syntax): `{{value | slug}}`, `{{value | upper}}`, `{{value | lower
 ICommandExecutor          // ExecuteAsync(commandName, invocation, ct)
 IStepExecutor             // ExecuteAsync(step, context, ct)
 ITemplateRenderer         // Render(templateText, context)
-IVersionProvider          // ResolveAsync(config, ct)
+IVersionProvider          // ResolveAsync(config, context, ct)
 IArtifactProvider         // BuildAsync / TagAsync / PushAsync
-IPolicySource             // LoadAsync(root, ct)
+IPreparedArtifactProvider // PrepareAsync / ValidatePreparedAsync (optional)
+IPreparedArtifactPublisher // PushPreparedAsync (optional, no rebuild)
+IPolicySource             // LoadAsync(reference, ct)
 ```
 
 ---
 
 ## Current Roadmap Status
 
-`docs/scope.md` and the historical checklist in `docs/todo.md` describe the broad product scope,
+[docs/README.md](docs/README.md) indexes the current references; [docs/ROADMAP.md](docs/ROADMAP.md) records outstanding work. `docs/scope.md` and the historical checklist in `docs/todo.md` describe the broad product scope,
 not a claim that every production-hardening item is finished. Current behavior and limits are
 documented in the relevant configuration, artifact, and output-contract pages. In particular,
 `rx promote` currently supports only one SHA-256-verified local file artifact; it does not deploy
@@ -273,7 +282,7 @@ source files remain grouped and repository attribution does not resolve field-le
 NuGet push masks API keys in Rexo output,
 but `dotnet nuget push` still receives the key as a process argument.
 
-Do not infer completion from older counts or checklist entries. Run the current Release build and
+Do not infer completion from older counts or checklist entries. Keep schemas, runtime contracts, relevant user documentation, distributed AI instructions (`docs/rexo.instructions.md`), CLI discovery text and tests aligned when changing behavior. Prefer existing provider/builtin abstractions; see [extension decision](docs/architecture/extensions.md) and [verified provider contracts](docs/artifacts/verified-handoff-providers.md). Run the current Release build and
 all tests before handing off changes:
 
 ```powershell

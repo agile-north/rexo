@@ -51,12 +51,19 @@ command's documentation. Use `rx explain <command> --json` for the same informat
 as structured JSON. Omitting these fields preserves the concise, backward-compatible
 inspection output.
 
-Documentation metadata follows the command merge result. For ordinary repository inheritance without an explicit or runtime default merge mode, the child
-command replaces the base command. Policy composition may instead use continuation steps or keep the base command; `layer` keeps the base command and `replace` keeps the
-child command. For composed commands, `append` prefers base metadata, while `prepend` and
-`wrap` prefer metadata from the child/wrapper; missing values fall back to the other side.
-Step-operation merges prefer explicitly supplied child metadata and otherwise retain the
-base value. Option objects continue to use their existing replacement behavior.
+Documentation metadata follows command composition:
+
+| Merge behavior | Documentation / examples precedence |
+| --- | --- |
+| Ordinary replacement or `replace` | Child definition only. |
+| `layer` | Base definition only. |
+| `append` | Base, falling back to child when absent. |
+| `prepend` | Child, falling back to base when absent. |
+| `wrap` | Wrapper, falling back to wrapped command when absent. |
+| Step operations | Explicit child metadata, otherwise base. |
+| Implicit policy composition | Self-referential continuation determines wrapper; otherwise base wins unless a default merge mode applies. |
+
+Option objects continue to use their existing replacement behavior. A replacement option does not inherit individual metadata fields from the old option.
 
 Omitted `documentation` or `examples` means “no value supplied” and allows the applicable
 merge rule to inherit metadata. Set `documentation: ""` or `examples: []` to explicitly
@@ -295,8 +302,9 @@ Precedence rules (highest to lowest):
 1. `merge.steps`
 2. `stepOps` (legacy)
 3. `merge.mode`
-4. `runtime.commands.defaultMergeMode` when configured on the merged repo config
-5. default behavior (no explicit merge): child replaces base
+4. implicit policy self-reference continuation, when applicable
+5. `runtime.commands.defaultMergeMode` when configured on the merged repo config
+6. default behavior: ordinary repository inheritance replaces the base; implicit policy composition can instead keep the base
 
 If both `merge.steps` and legacy `stepOps` are provided, `merge.steps` is used.
 

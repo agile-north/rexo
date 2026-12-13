@@ -51,7 +51,7 @@ Rules:
 
 - Include problem statement and approach.
 - Link related issues.
-- Update docs when behavior changes.
+- Update the current reference, configuration schema annotations and applicable examples when behavior changes. Start at [docs/README.md](docs/README.md); update distributed AI guidance when consumers are affected. Verify links and schema-valid examples, and distinguish verified results from untested examples.
 - Ensure CI is green.
 
 ## Pull Request Format

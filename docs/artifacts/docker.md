@@ -2,7 +2,7 @@
 
 ## What this page covers
 
-This page is a provider-specific companion to the detailed configuration reference in [../configuration/README.md](../configuration/README.md).
+This page documents Docker-specific artifact settings. For the common repository configuration, see the [configuration reference](../configuration/README.md). The [repository schema](../../rexo.schema.json) defines valid setting names and types.
 
 ## Lifecycle mapping
 
@@ -10,11 +10,88 @@ This page is a provider-specific companion to the detailed configuration referen
 - Tag: provider tag policy based on resolved version and branch classification
 - Push: `docker push` with push-policy gates
 
-## Settings coverage
+## Settings reference
 
-Docker has the largest settings surface (targets, push gates, classification, tag policy, stages, secrets). Use the canonical reference in [../configuration/README.md](../configuration/README.md).
+All paths below are relative to `artifacts[].settings`. The artifact's top-level `type` must be `docker`; optional `name` identifies the artifact and `group` selects its lifecycle lane.
 
-`buildArgs` values are rendered with the same template context used elsewhere before Rexo passes them to Docker.
+### Build and image settings
+
+| Setting | Behavior / default |
+| --- | --- |
+| `image` | Explicit image repository; when omitted, target/CI inference can supply a name. |
+| `target.registry`, `target.repository` | Registry host and repository path; legacy flat `registry`, `repository` also supported. |
+| `dockerfile` | Dockerfile path, default `Dockerfile`; `file` is a compatibility alias. |
+| `context` | Build context, default `.`. |
+| `runner` | `build` (default), `buildx` or `auto`. |
+| `platform` | Platform passed to Docker. |
+| `buildTarget` | Target Dockerfile stage. |
+| `buildOutput` | Output option string or list passed through to Docker. |
+| `buildArgs` | String, key/value object or list; values are rendered before being passed as build arguments. |
+| `secrets.<id>` | Build secret source: exactly one of `env` (variable name) or `file` (source path). |
+| `stages.<name>` | Named build requests with optional `target`, `output` (string/list), `runner`, `platform`. |
+| `stageFallback` | Final full build after configured stages, default `true`. |
+| `ociArchive` | Fresh repository-relative archive path, requires buildx; see [local OCI handoff](#local-oci-handoff). |
+
+Use BuildKit secret mounts for secret inputs; never put credentials in Docker build arguments or image tags. The normal provider can use environment overrides such as `DOCKERFILE_PATH`, `DOCKER_CONTEXT`, `DOCKER_RUNNER`, `DOCKER_PLATFORM` and `DOCKER_BUILD_TARGET` before the corresponding settings.
+
+### Tagging and classification
+
+| Setting | Behavior |
+| --- | --- |
+| `tags` | Explicit strategy name or array: `full` / `semver`, `majorMinor` (also `majorminor` / `major-minor`), `major`, `branch`, `sha`, `latest-on-main`. |
+| `latest` | Compatibility switch for an additional latest tag (default false). |
+| `build.public` | Explicit classification override; legacy `publicBuild` also supported. |
+| `classification.publicBranches`, `classification.nonPublicBranches` | Branch patterns used when no explicit classification is provided. Public matches are evaluated first. |
+| `classification.publicBranchesShortcut`, `classification.nonPublicBranchesShortcut` | Delimited pattern shortcuts. Flat `publicBranches`, `nonPublicBranches` and their shortcuts are legacy alternatives. |
+| `tagPolicy.public`, `tagPolicy.nonPublic` | Tag strategy or list selected by classification when explicit tags are absent. Default strategies when none selected: full, majorMinor, major. |
+| `nonPublicMode` | `full-only` restricts non-public default tagging to full version. |
+| `aliases.branch`, `aliases.sanitizedBranch`, `aliases.sanitize` | Additional branch-derived aliases and sanitation controls. |
+| `aliases.prefix`, `aliases.suffix`, `aliases.nonPublicPrefix` | Alias decoration. |
+| `aliases.rules` | Ordered rules with `match`, `template` and optional `sanitize: sanitized`; first matching rule applies. Match supports wildcard or regex syntax; template supports branch tokens and regex captures. |
+
+Classification is a tagging/push-policy input, not an authorization guarantee. Set push rules independently.
+
+### Publication, login and cleanup
+
+| Setting | Behavior / default |
+| --- | --- |
+| `push.enabled` | Enable provider push (default true); legacy `pushEnabled`. |
+| `push.branches` | Allowed branch patterns; legacy `pushBranches`. |
+| `push.branchesShortcut` | Delimited branch list alternative. |
+| `push.denyNonPublicPush` | Deny non-public pushes (default false); legacy `denyNonPublicPush`. |
+| `login.registry` | Override Docker login host; `loginRegistry` also supported. |
+| `cleanup.local` | `true`, `false` or `auto` (default, cleanup in CI); legacy `cleanupLocal`. |
+
+`DOCKER_PUSH_ENABLED`, `DOCKER_PUSH_BRANCHES`, `DOCKER_TAG_LATEST` and `DOCKER_CLEANUP_LOCAL` can override their respective settings. Global [runtime push policy](../configuration/runtime.md#runtimepush), confirmation and provider constraints still apply. Do not infer publication from a successful build or tag.
+
+Example configuration fragment:
+
+```yaml
+artifacts:
+  - type: docker
+    name: api
+    settings:
+      image: ghcr.io/example/api
+      dockerfile: Dockerfile
+      context: .
+      runner: buildx
+      platform: linux/amd64
+      buildArgs:
+        CONFIGURATION: Release
+      classification:
+        publicBranches: [main]
+        nonPublicBranches: ["feature/*"]
+      tagPolicy:
+        public: [full, majorMinor]
+        nonPublic: [full, sha]
+      push:
+        branches: [main]
+        denyNonPublicPush: true
+      cleanup:
+        local: auto
+```
+
+Use `rx plan --push` when the active policy provides it to inspect eligibility before publishing. See [runtime configuration](../configuration/runtime.md) and [artifact lifecycle builtins](../builtins/artifacts.md).
 
 ### Local OCI handoff
 

@@ -39,8 +39,7 @@ src/Cli/               Entry point — packs as `rx` dotnet tool
 src/Versioning/        fixed / env / gitversion / minver / nbgv / git providers
 src/Artifacts/         IArtifactProvider + registry
 src/Artifacts.Docker/  Docker build/tag/push
-src/Artifacts.Helm/    Classic Helm chart build/tag/push
-src/Artifacts.HelmOci/ Helm OCI chart build/tag/push
+src/Artifacts.Helm/    Classic Helm and Helm OCI chart providers
 src/Artifacts.NuGet/   dotnet pack/push
 src/Git/               Branch/SHA/remote detector
 src/Ci/                CI provider detector

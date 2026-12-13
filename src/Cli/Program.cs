@@ -42,9 +42,11 @@ public static class Program
         }
 
         var command = cleanArgs[0];
+        var rootCommand = CliCommandRouting.Resolve(command);
 
         // Handle help early
-        if (command is "help" or "--help" or "-h")
+        if (command is "--help" or "-h" ||
+            rootCommand == CliRootCommand.Help)
         {
             PrintHelp();
             return 0;
@@ -64,20 +66,22 @@ public static class Program
                 debug,
                 setOverrides,
                 cancellationToken,
-                updatePolicies: command == "update",
-                requirePolicyLock: command == "restore",
-                captureConfigProvenance: command == "config" &&
+                updatePolicies: rootCommand == CliRootCommand.Update,
+                requirePolicyLock: rootCommand == CliRootCommand.Restore,
+                captureConfigProvenance: rootCommand == CliRootCommand.Config &&
                     (cleanArgs.Count > 1 &&
                      cleanArgs[1].Equals("explain", StringComparison.OrdinalIgnoreCase) ||
                      cleanArgs.Count > 2 &&
                      cleanArgs[1].Equals("resolved", StringComparison.OrdinalIgnoreCase) &&
                      cleanArgs.Skip(2).Any(argument =>
                          argument.Equals("--provenance", StringComparison.OrdinalIgnoreCase))),
-                registerConfigCommands: command is not ("doctor" or "check"),
+                registerConfigCommands: rootCommand is not (CliRootCommand.Doctor or CliRootCommand.Check),
                 explicitEnvironmentName: explicitEnvironmentName,
                 explicitSourceBranch: explicitSourceBranch);
         }
-        catch (Exception ex) when ((command is "restore" or "update") && ex is not OperationCanceledException)
+        catch (Exception ex) when (
+            rootCommand is CliRootCommand.Restore or CliRootCommand.Update &&
+            ex is not OperationCanceledException)
         {
             ConsoleRenderer.RenderError($"Policy {command} failed: {ex.Message}");
             return 9;
@@ -136,7 +140,7 @@ public static class Program
         var dryRun = ResolveDryRun(config, dryRunFlag);
 
         if (environmentSelection.Error is not null &&
-            !(command.Equals("environment", StringComparison.OrdinalIgnoreCase) &&
+            !(rootCommand == CliRootCommand.Environment &&
               cleanArgs.Count > 1 &&
               cleanArgs[1].Equals("resolve", StringComparison.OrdinalIgnoreCase)))
         {
@@ -158,30 +162,31 @@ public static class Program
                 cancellationToken);
         }
 
-        return command switch
+        return rootCommand switch
         {
-            "version" => await RunBuiltinAsync(executor, "version", EmptyInvocation(workingDir, outputSettings, dryRun, debug), config, outputSettings, verbose, quiet, cancellationToken),
-            "doctor" => await RunBuiltinAsync(executor, "doctor", EmptyInvocation(workingDir, outputSettings, dryRun, debug), config, outputSettings, verbose, quiet, cancellationToken),
-            "check" => await RunDirectAsync(command, cleanArgs, executor, config, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
-            "capabilities" => await RunBuiltinAsync(executor, "capabilities", EmptyInvocation(workingDir, outputSettings, dryRun, debug), config, outputSettings, verbose, quiet, cancellationToken),
-            "init" => await RunInitBuiltinAsync(executor, cleanArgs, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, nonInteractive, cancellationToken),
-            "new" => await RunInitBuiltinAsync(executor, cleanArgs, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, nonInteractive, cancellationToken),
-            "list" => await RunListBuiltinAsync(executor, cleanArgs, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
-            "explain" => await RunExplainAsync(executor, cleanArgs, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
-            "graph" => await RunGraphAsync(executor, cleanArgs, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
-            "completion" => await RunCompletionAsync(executor, cleanArgs, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
-            "restore" => await RunPolicyLockCommandAsync(
+            CliRootCommand.Version => await RunVersionBuiltinAsync(
+                workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
+            CliRootCommand.Doctor => await RunBuiltinAsync(executor, "doctor", EmptyInvocation(workingDir, outputSettings, dryRun, debug), config, outputSettings, verbose, quiet, cancellationToken),
+            CliRootCommand.Check => await RunDirectAsync(command, cleanArgs, executor, config, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
+            CliRootCommand.Capabilities => await RunBuiltinAsync(executor, "capabilities", EmptyInvocation(workingDir, outputSettings, dryRun, debug), config, outputSettings, verbose, quiet, cancellationToken),
+            CliRootCommand.Init => await RunInitBuiltinAsync(executor, cleanArgs, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, nonInteractive, cancellationToken),
+            CliRootCommand.New => await RunInitBuiltinAsync(executor, cleanArgs, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, nonInteractive, cancellationToken),
+            CliRootCommand.List => await RunListBuiltinAsync(executor, cleanArgs, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
+            CliRootCommand.Explain => await RunExplainAsync(executor, cleanArgs, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
+            CliRootCommand.Graph => await RunGraphAsync(executor, cleanArgs, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
+            CliRootCommand.Completion => await RunCompletionAsync(executor, cleanArgs, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
+            CliRootCommand.Restore => await RunPolicyLockCommandAsync(
                 update: false, workingDir, config, outputSettings, verbose, quiet, dryRun, cancellationToken),
-            "update" => await RunPolicyLockCommandAsync(
+            CliRootCommand.Update => await RunPolicyLockCommandAsync(
                 update: true, workingDir, config, outputSettings, verbose, quiet, dryRun, cancellationToken),
-            "promote" => await RunPromoteAsync(cleanArgs, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
-            "environment" => await RunEnvironmentSubcommandAsync(cleanArgs, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
-            "config" when cleanArgs.Count > 1 && cleanArgs[1].Equals("explain", StringComparison.OrdinalIgnoreCase) =>
+            CliRootCommand.Promote => await RunPromoteAsync(cleanArgs, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
+            CliRootCommand.Environment => await RunEnvironmentSubcommandAsync(cleanArgs, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
+            CliRootCommand.Config when cleanArgs.Count > 1 && cleanArgs[1].Equals("explain", StringComparison.OrdinalIgnoreCase) =>
                 await RunConfigExplainAsync(cleanArgs, workingDir, config, provenance, outputSettings, verbose, quiet, cancellationToken),
-            "config" => await RunConfigSubcommandAsync(cleanArgs, executor, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, provenance, cancellationToken),
-            "policies" => await RunPoliciesSubcommandAsync("policies", cleanArgs, executor, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
-            "ui" => await RunUiAsync(executor, config, workingDir, nonInteractive, cancellationToken),
-            "run" => await RunConfiguredAsync(cleanArgs, executor, config, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
+            CliRootCommand.Config => await RunConfigSubcommandAsync(cleanArgs, executor, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, provenance, cancellationToken),
+            CliRootCommand.Policies => await RunPoliciesSubcommandAsync("policies", cleanArgs, executor, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
+            CliRootCommand.Ui => await RunUiAsync(executor, config, workingDir, nonInteractive, cancellationToken),
+            CliRootCommand.Run => await RunConfiguredAsync(cleanArgs, executor, config, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
             _ => await RunDirectAsync(command, cleanArgs, executor, config, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
         };
     }
@@ -197,12 +202,32 @@ public static class Program
         CancellationToken cancellationToken)
     {
         var startedAt = DateTimeOffset.UtcNow;
-        var result = await ExecuteCommandAsync(executor, command, invocation, cancellationToken);
+        var result = await ExecuteCommandAsync(executor, command, invocation, cancellationToken, useBuiltin: true);
         var completedAt = DateTimeOffset.UtcNow;
         var exitCode = await WriteResultAsync(result, invocation, verbose, quiet, cancellationToken);
 
         await WriteRunManifestAsync(result, command, invocation.WorkingDirectory, startedAt, completedAt, invocation.JsonFile, config, outputSettings, cancellationToken);
 
+        return exitCode;
+    }
+
+    private static async Task<int> RunVersionBuiltinAsync(
+        string workingDir,
+        RepoConfig? config,
+        CommandOutputSettings outputSettings,
+        bool verbose,
+        bool quiet,
+        bool dryRun,
+        bool debug,
+        CancellationToken cancellationToken)
+    {
+        var invocation = EmptyInvocation(workingDir, outputSettings, dryRun, debug);
+        var startedAt = DateTimeOffset.UtcNow;
+        var result = BuiltinCommandRegistration.GetVersionResult();
+        var completedAt = DateTimeOffset.UtcNow;
+        var exitCode = await WriteResultAsync(result, invocation, verbose, quiet, cancellationToken);
+        await WriteRunManifestAsync(
+            result, "version", workingDir, startedAt, completedAt, invocation.JsonFile, config, outputSettings, cancellationToken);
         return exitCode;
     }
 
@@ -235,7 +260,7 @@ public static class Program
             debug);
 
         var startedAt = DateTimeOffset.UtcNow;
-        var result = await ExecuteCommandAsync(executor, "explain", invocation, cancellationToken);
+        var result = await ExecuteCommandAsync(executor, "explain", invocation, cancellationToken, useBuiltin: true);
         var completedAt = DateTimeOffset.UtcNow;
         var exitCode = await WriteResultAsync(result, invocation, verbose, quiet, cancellationToken);
 
@@ -274,7 +299,7 @@ public static class Program
             dryRun,
             debug);
         var startedAt = DateTimeOffset.UtcNow;
-        var result = await ExecuteCommandAsync(executor, "graph", invocation, cancellationToken);
+        var result = await ExecuteCommandAsync(executor, "graph", invocation, cancellationToken, useBuiltin: true);
         var completedAt = DateTimeOffset.UtcNow;
         var exitCode = await WriteResultAsync(result, invocation, verbose, quiet, cancellationToken);
         await WriteRunManifestAsync(result, "graph", workingDir, startedAt, completedAt, invocation.JsonFile, config, outputSettings, cancellationToken);
@@ -307,7 +332,7 @@ public static class Program
             dryRun,
             debug);
         var startedAt = DateTimeOffset.UtcNow;
-        var result = await ExecuteCommandAsync(executor, "completion", invocation, cancellationToken);
+        var result = await ExecuteCommandAsync(executor, "completion", invocation, cancellationToken, useBuiltin: true);
         var completedAt = DateTimeOffset.UtcNow;
         var exitCode = await WriteResultAsync(result, invocation, verbose, quiet, cancellationToken);
         await WriteRunManifestAsync(result, "completion", workingDir, startedAt, completedAt, invocation.JsonFile, config, outputSettings, cancellationToken);
@@ -544,7 +569,7 @@ public static class Program
         var invocation = CreateInvocation(parsedArgs, new Dictionary<string, string?>(), outputSettings, workingDir, dryRun, debug);
 
         var startedAt = DateTimeOffset.UtcNow;
-        var result = await ExecuteCommandAsync(executor, subCommand, invocation, cancellationToken);
+        var result = await ExecuteCommandAsync(executor, subCommand, invocation, cancellationToken, useBuiltin: true);
         var completedAt = DateTimeOffset.UtcNow;
         var exitCode = await WriteResultAsync(result, invocation, verbose, quiet, cancellationToken);
 
@@ -592,7 +617,7 @@ public static class Program
                     inspectionConfig,
                     config,
                     outputSettings.EnvironmentSelection.EnvironmentName)
-                : await ExecuteCommandAsync(executor, subCommand, invocation, cancellationToken);
+                : await ExecuteCommandAsync(executor, subCommand, invocation, cancellationToken, useBuiltin: true);
         var completedAt = DateTimeOffset.UtcNow;
         var exitCode = await WriteResultAsync(result, invocation, verbose, quiet, cancellationToken);
 
@@ -1054,7 +1079,7 @@ public static class Program
         var invocation = CreateInvocation(parsedArgs, parsedOptions, outputSettings, workingDir, dryRun, debug);
 
         var startedAt = DateTimeOffset.UtcNow;
-        var result = await ExecuteCommandAsync(executor, "init", invocation, cancellationToken);
+        var result = await ExecuteCommandAsync(executor, "init", invocation, cancellationToken, useBuiltin: true);
         var completedAt = DateTimeOffset.UtcNow;
         var exitCode = await WriteResultAsync(result, invocation, verbose, quiet, cancellationToken);
 
@@ -1080,7 +1105,7 @@ public static class Program
         var invocation = CreateInvocation(parsedArgs, parsedOptions, outputSettings, workingDir, dryRun, debug);
 
         var startedAt = DateTimeOffset.UtcNow;
-        var result = await ExecuteCommandAsync(executor, "list", invocation, cancellationToken);
+        var result = await ExecuteCommandAsync(executor, "list", invocation, cancellationToken, useBuiltin: true);
         var completedAt = DateTimeOffset.UtcNow;
         var exitCode = await WriteResultAsync(result, invocation, verbose, quiet, cancellationToken);
 
@@ -1210,12 +1235,17 @@ public static class Program
         DefaultCommandExecutor executor,
         string command,
         CommandInvocation invocation,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool useBuiltin = false)
     {
+        Task<CommandResult> Execute() => useBuiltin
+            ? executor.ExecuteBuiltinAsync(command, invocation, cancellationToken)
+            : executor.ExecuteAsync(command, invocation, cancellationToken);
+
         // Suppress stdout/stderr during execution only when --json is set (JSON stdout mode)
         if (!invocation.Json)
         {
-            return await executor.ExecuteAsync(command, invocation, cancellationToken);
+            return await Execute();
         }
 
         var originalOut = Console.Out;
@@ -1225,7 +1255,7 @@ public static class Program
         {
             Console.SetOut(TextWriter.Null);
             Console.SetError(TextWriter.Null);
-            return await executor.ExecuteAsync(command, invocation, cancellationToken);
+            return await Execute();
         }
         finally
         {

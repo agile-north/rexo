@@ -64,7 +64,7 @@ public sealed class ConfigCommandLoader
                 ? environmentCommand
                 : commandConfig;
 
-            registry.Register(name, (invocation, ct) =>
+            registry.RegisterConfigured(name, (invocation, ct) =>
                 ExecuteWithRunEvidenceAsync(name, cmd, executionConfig, environmentConfig, invocation, repositoryRoot, commandExecutor, ct));
         }
 
@@ -74,7 +74,10 @@ public sealed class ConfigCommandLoader
             var aliasName = alias;
             var targetName = target;
 
-            registry.Register(aliasName, CreateAliasHandler(aliasName, targetName, configuredAliases, registry));
+            registry.RegisterConfiguredAlias(
+                aliasName,
+                targetName,
+                CreateAliasHandler(aliasName, targetName, configuredAliases, registry));
         }
     }
 
@@ -104,7 +107,7 @@ public sealed class ConfigCommandLoader
                 var cmd = executionConfig.Commands?.TryGetValue(name, out var environmentCommand) == true
                     ? environmentCommand
                     : commandConfig;
-                registry.Register(name, (invocation, ct) =>
+                registry.RegisterConfigured(name, (invocation, ct) =>
                     ExecuteWithRunEvidenceAsync(name, cmd, executionConfig, environmentConfig, invocation, repositoryRoot, commandExecutor, ct));
             }
         }
@@ -123,7 +126,10 @@ public sealed class ConfigCommandLoader
 
                 var aliasName = alias;
                 var targetName = target;
-                registry.Register(aliasName, CreateAliasHandler(aliasName, targetName, aliasTargets, registry));
+                registry.RegisterConfiguredAlias(
+                    aliasName,
+                    targetName,
+                    CreateAliasHandler(aliasName, targetName, aliasTargets, registry));
             }
         }
     }

@@ -9,7 +9,7 @@
             {
                 <Panel Title="Command Metadata" Border="BoxBorder.Rounded" BorderColor="Color.Aqua" Expand="true">
                     <Rows>
-                        <Markup Content="@($"Usage: {CommandDocumentationFormatter.BuildUsage(DecodedCommand, commandConfig)}")" Foreground="Color.Grey70" />
+                        <Markup Content="@($"Usage: {CommandDocumentationFormatter.BuildUsage(DecodedCommand, commandConfig, CliCommandRouting.RequiresRunPrefix(DecodedCommand))}")" Foreground="Color.Grey70" />
                         <Markup Content="@GetCommandDescription()" Foreground="Color.Grey70" />
                         <Markup Content="@($"args: {commandConfig.Args?.Count ?? 0} | options: {commandConfig.Options?.Count ?? 0} | steps: {commandConfig.Steps?.Count ?? 0}")" Foreground="Color.Grey70" />
                         @if (!string.IsNullOrWhiteSpace(commandConfig.Documentation))
@@ -117,7 +117,11 @@
         var resolvedName = DecodedCommand;
         var visitedAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var isAlias = false;
-        while (TryGetAliasTarget(config?.Aliases, resolvedName, out var target))
+        while (TryGetAliasTarget(
+            TuiRuntimeContext.Executor.Registry,
+            config?.Aliases,
+            resolvedName,
+            out var target))
         {
             isAlias = true;
             if (!visitedAliases.Add(resolvedName))
@@ -153,15 +157,24 @@
         }
         else if (isAlias)
         {
-            aliasIssue = $"Alias '{DecodedCommand}' resolves to '{resolvedName}', which has no configured command details.";
+            if (!TuiRuntimeContext.Executor.Registry.TryResolve(resolvedName, out _))
+            {
+                aliasIssue = $"Alias '{DecodedCommand}' resolves to '{resolvedName}', which is not an executable command.";
+            }
         }
     }
 
     private static bool TryGetAliasTarget(
+        CommandRegistry registry,
         IReadOnlyDictionary<string, string>? aliases,
         string alias,
         out string target)
     {
+        if (registry.TryGetAliasTarget(alias, out target))
+        {
+            return true;
+        }
+
         if (aliases is not null)
         {
             foreach (var (name, value) in aliases)

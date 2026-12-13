@@ -6,19 +6,11 @@ using Rexo.Configuration.Models;
 
 public static class CommandDocumentationFormatter
 {
-    private static readonly HashSet<string> BuiltinCommandRoots = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "capabilities", "check", "completion", "config", "doctor", "environment",
-        "explain", "graph", "help", "init", "list", "new", "policies", "promote",
-        "restore", "run", "ui", "update", "version",
-    };
-
-    public static string BuildUsage(string commandName, RepoCommandConfig command)
+    public static string BuildUsage(string commandName, RepoCommandConfig command, bool useRunInvocation = false)
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        var firstWord = commandName.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
-        var invocation = firstWord is not null && BuiltinCommandRoots.Contains(firstWord)
+        var invocation = useRunInvocation
             ? $"rx run {commandName}"
             : $"rx {commandName}";
         var usage = new StringBuilder(invocation);

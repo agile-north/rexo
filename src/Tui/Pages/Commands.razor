@@ -31,11 +31,8 @@
 @code {
     private string search = string.Empty;
 
-    private static readonly string[] BuiltinCommandNames =
-    [
-        "version", "list", "explain", "doctor", "init", "run", "help", "ui",
-        "config resolved", "config sources", "config materialize",
-    ];
+    private static readonly HashSet<string> BuiltinCommandNames =
+        BuiltinCommandRegistration.CreateDefault().Names.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     private sealed record CommandEntry(
         string Name,
@@ -102,7 +99,7 @@
             return new CommandEntry(name, "config", cmd.Description, cmd.Steps.Count);
         }
 
-        if (BuiltinCommandNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+        if (BuiltinCommandNames.Contains(name))
         {
             return new CommandEntry(name, "builtin", GetBuiltinDescription(name), 0);
         }

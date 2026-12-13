@@ -16,13 +16,6 @@ using Rexo.Versioning;
 
 public static class BuiltinCommandRegistration
 {
-    private static readonly HashSet<string> ExplainBuiltinNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "version", "list", "explain", "doctor", "check", "graph", "completion", "secrets",
-        "secrets doctor", "secrets preflight", "capabilities", "init", "new", "run", "help", "ui",
-        "restore", "update", "promote", "config", "config resolved", "config sources",
-        "config materialize", "explain version", "policies", "policies list", "policies show",
-    };
     private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
     private static readonly JsonSerializerOptions GraphJsonOptions = new()
     {
@@ -47,58 +40,58 @@ public static class BuiltinCommandRegistration
     {
         var registry = new CommandRegistry();
 
-        registry.Register("version", (_, _) =>
+        registry.RegisterBuiltin("version", (_, _) =>
             Task.FromResult(CommandResult.Ok("version", GetVersion())));
 
-        registry.Register("doctor", async (invocation, ct) =>
+        registry.RegisterBuiltin("doctor", async (invocation, ct) =>
             await RunDoctorAsync(invocation, config, ct));
 
-        registry.Register("check", async (invocation, ct) =>
+        registry.RegisterBuiltin("check", async (invocation, ct) =>
             await RunCheckAsync(invocation, config, ct));
 
-        registry.Register("graph", (invocation, _) =>
+        registry.RegisterBuiltin("graph", (invocation, _) =>
             Task.FromResult(RunGraph(invocation, config)));
 
-        registry.Register("completion", (invocation, _) =>
+        registry.RegisterBuiltin("completion", (invocation, _) =>
             Task.FromResult(RunCompletion(invocation, config)));
 
-        registry.Register("secrets doctor", async (invocation, ct) =>
+        registry.RegisterBuiltin("secrets doctor", async (invocation, ct) =>
             await RunSecretsDoctorAsync(invocation, config, ct));
 
-        registry.Register("secrets preflight", async (invocation, ct) =>
+        registry.RegisterBuiltin("secrets preflight", async (invocation, ct) =>
             await RunSecretsDoctorAsync(invocation, config, ct));
 
-        registry.Register("capabilities", (_, _) =>
+        registry.RegisterBuiltin("capabilities", (_, _) =>
             Task.FromResult(RunCapabilities()));
 
-        registry.Register("list", (invocation, _) =>
+        registry.RegisterBuiltin("list", (invocation, _) =>
             Task.FromResult(RunList(invocation, registry, config)));
 
-        registry.Register("explain", (invocation, ct) =>
-            Task.FromResult(RunExplain(invocation, config)));
+        registry.RegisterBuiltin("explain", (invocation, ct) =>
+            Task.FromResult(RunExplain(invocation, config, registry)));
 
-        registry.Register("config resolved", (_, _) =>
+        registry.RegisterBuiltin("config resolved", (_, _) =>
             Task.FromResult(RunConfigResolved(config)));
 
-        registry.Register("config sources", (invocation, _) =>
+        registry.RegisterBuiltin("config sources", (invocation, _) =>
             Task.FromResult(RunConfigSources(invocation, configPath, config)));
 
-        registry.Register("config materialize", async (invocation, ct) =>
+        registry.RegisterBuiltin("config materialize", async (invocation, ct) =>
             await RunConfigMaterializeAsync(invocation, config, ct));
 
-        registry.Register("init", async (invocation, ct) =>
+        registry.RegisterBuiltin("init", async (invocation, ct) =>
             await RunInitAsync(invocation, ct));
 
-        registry.Register("new", async (invocation, ct) =>
+        registry.RegisterBuiltin("new", async (invocation, ct) =>
             await RunInitAsync(invocation, ct));
 
-        registry.Register("explain version", (_, _) =>
+        registry.RegisterBuiltin("explain version", (_, _) =>
             Task.FromResult(RunExplainVersion(config)));
 
-        registry.Register("policies list", (_, _) =>
+        registry.RegisterBuiltin("policies list", (_, _) =>
             Task.FromResult(RunTemplatesList()));
 
-        registry.Register("policies show", (invocation, _) =>
+        registry.RegisterBuiltin("policies show", (invocation, _) =>
             Task.FromResult(RunTemplatesShow(invocation)));
 
         return registry;
@@ -114,6 +107,9 @@ public static class BuiltinCommandRegistration
 
         return infoVersion ?? assembly.GetName().Version?.ToString() ?? "0.1.0-local";
     }
+
+    public static CommandResult GetVersionResult() =>
+        CommandResult.Ok("version", GetVersion());
 
     private static async Task<CommandResult> RunDoctorAsync(
         CommandInvocation invocation,
@@ -1043,7 +1039,10 @@ public static class BuiltinCommandRegistration
             : CommandResult.Ok("completion", script);
     }
 
-    private static CommandResult RunExplain(CommandInvocation invocation, RepoConfig? config)
+    private static CommandResult RunExplain(
+        CommandInvocation invocation,
+        RepoConfig? config,
+        CommandRegistry registry)
     {
         if (!invocation.Args.TryGetValue("command", out var commandName) || string.IsNullOrEmpty(commandName))
         {
@@ -1053,7 +1052,7 @@ public static class BuiltinCommandRegistration
         var aliasChain = new List<string>();
         var resolvedName = commandName;
         var visitedAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        while (TryGetAliasTarget(config?.Aliases, resolvedName, out var targetName))
+        while (TryGetAliasTarget(registry, config?.Aliases, resolvedName, out var targetName))
         {
             if (!visitedAliases.Add(resolvedName))
             {
@@ -1070,7 +1069,8 @@ public static class BuiltinCommandRegistration
             return BuildCommandExplainResult(commandName, registeredName, aliasChain, cmd, config!);
         }
 
-        if (ExplainBuiltinNames.Contains(resolvedName))
+        if (registry.TryResolve(resolvedName, out _) ||
+            (aliasChain.Count == 0 && CliCommandRouting.Resolve(resolvedName) != CliRootCommand.Configured))
         {
             return BuildBuiltinExplainResult(commandName, resolvedName, aliasChain);
         }
@@ -1082,10 +1082,16 @@ public static class BuiltinCommandRegistration
     }
 
     private static bool TryGetAliasTarget(
+        CommandRegistry registry,
         IReadOnlyDictionary<string, string>? aliases,
         string alias,
         out string target)
     {
+        if (registry.TryGetAliasTarget(alias, out target))
+        {
+            return true;
+        }
+
         if (aliases is not null)
         {
             foreach (var (name, value) in aliases)
@@ -1143,7 +1149,10 @@ public static class BuiltinCommandRegistration
             ["aliases"] = aliasChain,
             ["description"] = null,
             ["documentation"] = null,
-            ["usage"] = $"rx {resolvedName}",
+            ["usage"] = CommandDocumentationFormatter.BuildUsage(
+                resolvedName,
+                new RepoCommandConfig(null, [], []),
+                useRunInvocation: false),
             ["arguments"] = Array.Empty<object>(),
             ["options"] = Array.Empty<object>(),
             ["examples"] = Array.Empty<string>(),
@@ -1338,7 +1347,10 @@ public static class BuiltinCommandRegistration
 
     private static string BuildCommandUsage(string commandName, RepoCommandConfig command)
     {
-        return CommandDocumentationFormatter.BuildUsage(commandName, command);
+        return CommandDocumentationFormatter.BuildUsage(
+            commandName,
+            command,
+            CliCommandRouting.RequiresRunPrefix(commandName));
     }
 
     private static async Task<CommandResult> RunSecretsDoctorAsync(

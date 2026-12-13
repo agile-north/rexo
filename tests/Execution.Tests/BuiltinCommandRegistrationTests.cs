@@ -997,7 +997,7 @@ public sealed class BuiltinCommandRegistrationTests
     }
 
     [Fact]
-    public async Task ExplainAliasToBuiltinShowsResolvedBuiltinDetails()
+    public async Task ExplainAliasToCliOnlyBuiltinReportsUnresolvableAlias()
     {
         var config = new RepoConfig(
             Name: "test",
@@ -1017,10 +1017,27 @@ public sealed class BuiltinCommandRegistrationTests
 
         var result = await executor.ExecuteAsync("explain", invocation, CancellationToken.None);
 
-        Assert.True(result.Success);
+        Assert.False(result.Success);
         Assert.Contains("r", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("restore", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("Built-in command: restore", result.Message ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExplainChainedRegisteredAliasesResolveToBuiltin()
+    {
+        var registry = BuiltinCommandRegistration.CreateDefault();
+        Func<CommandInvocation, CancellationToken, Task<CommandResult>> handler =
+            (_, _) => Task.FromResult(CommandResult.Ok("version", "1.0.0"));
+        registry.RegisterConfiguredAlias("short-version", "version", handler);
+        registry.RegisterConfiguredAlias("v", "short-version", handler);
+        var executor = new DefaultCommandExecutor(registry);
+
+        var result = await executor.ExecuteAsync("explain", ExplainInvocation("v"), CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Contains("Alias: v", result.Message ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("short-version", result.Message ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("Built-in command: version", result.Message ?? string.Empty, StringComparison.Ordinal);
     }
 
     [Fact]

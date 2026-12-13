@@ -44,13 +44,13 @@ Non-interactive example with policy:
 rx init --yes --stack auto --with-policy --policy dotnet
 ```
 
-By default, `init` uses a local schema file to avoid editor trust prompts:
+By default, `init` uses the remote schema URL. To write a local schema file instead (for example, to avoid editor trust prompts):
 
 ```bash
 rx init --yes --schema-source local
 ```
 
-Use remote schema URL instead:
+To explicitly select the default remote schema URL:
 
 ```bash
 rx init --yes --schema-source remote
@@ -138,6 +138,8 @@ rx build
 ```bash
 rx list
 rx explain build
+rx explain build --json
+rx ui
 rx config sources
 rx config resolved --json
 rx config resolved --provenance
@@ -189,7 +191,8 @@ YAML and JSON are validated against the same schema. Add a
 ## Notes
 
 - Use `rx` directly to run configured commands.
-- Use `rx run <command>` if you want explicit run semantics.
+- Use `rx run <command>` for explicit execution or a configured name reserved by the CLI. `rx restore` verifies policy locks; `rx run restore` restores dependencies when a toolchain policy defines it. `rx version` runs a configured version command when present, otherwise prints the tool version.
+- Use optional `documentation`, `examples` and option `description` in command definitions; inspect them with `rx explain`.
 - Use `--json` or `--json-file <path>` for machine-readable output.
 - Full JSON and manifest field semantics: [Output Contract](https://github.com/agile-north/rexo/blob/__REXO_DOC_TAG__/docs/configuration/output-contract.md).
 
@@ -198,6 +201,7 @@ YAML and JSON are validated against the same schema. Add a
 | Resource | Link |
 | --- | --- |
 | GitHub repository | <https://github.com/agile-north/rexo> |
+| CLI reference | <https://github.com/agile-north/rexo/blob/__REXO_DOC_TAG__/docs/cli.md> |
 | Configuration reference | <https://github.com/agile-north/rexo/blob/__REXO_DOC_TAG__/docs/configuration/README.md> |
 | Lifecycle policies | <https://github.com/agile-north/rexo/blob/__REXO_DOC_TAG__/docs/embedded/README.md> |
 | Artifact providers | <https://github.com/agile-north/rexo/blob/__REXO_DOC_TAG__/docs/artifacts/README.md> |

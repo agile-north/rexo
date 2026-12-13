@@ -112,7 +112,7 @@ Path behavior under `outputs`:
 - Plain relative paths (for example `tests/results`) are repo-relative.
 - Absolute paths remain absolute.
 
-> **Note**: test and analysis *execution* (toolchain, arguments, triggers) is not configured here. It is provided by the active policy overlay — see [Embedded policies](../EMBEDDED.md).
+> **Note**: test and analysis *execution* (toolchain, arguments, triggers) is not configured here. It is provided by the active policy overlay — see [Embedded policies](../embedded/README.md).
 
 ---
 

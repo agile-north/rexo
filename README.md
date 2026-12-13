@@ -22,7 +22,9 @@ rx init
 # Or non-interactive with no policy (pure command/alias runtime)
 rx init --stack blank --yes
 
-# Run a configured command
+# List and inspect commands before running them
+rx list
+rx explain hello
 rx hello
 
 # Inspect effective repository readiness and the configured command graph
@@ -67,7 +69,7 @@ These two `rx init` concepts are distinct:
 
 Rexo config can be YAML or JSON — both are validated against the same JSON Schema and behave identically. `rx init` writes YAML to `.rexo/rexo.yaml` by default (`--format json` writes `.rexo/rexo.json`).
 
-Discovery order (first match wins): `.rexo/rexo.yaml`, `.rexo/rexo.yml`, `.rexo/rexo.json`, then the repo root (`rexo.yaml`, `rexo.yml`, `rexo.json`). Rexo warns if more than one exists.
+Discovery order (first match wins): `.rexo/rexo.yaml`, `.rexo/rexo.yml`, `.rexo/rexo.json`, then the repo root (`rexo.yaml`, `rexo.yml`, `rexo.json`), followed by legacy `.repo/repo.*` and root `repo.*` names. Rexo warns if more than one exists.
 
 Generated YAML starts with a `# yaml-language-server: $schema=...` modeline, so editors such as VS Code (Red Hat YAML extension) and JetBrains IDEs provide completion, hover docs, and validation. See [Configuration Reference](docs/configuration/README.md#editor-intellisense).
 
@@ -85,6 +87,8 @@ Automatic command manifests are opt-in with `outputs.manifests.emit: true`; expl
 
 ## Documentation
 
+Start with the [documentation index](docs/README.md), [getting started](docs/getting-started.md) or [CLI reference](docs/cli.md). Use `rx list` to discover commands in your repository, `rx explain <command>` for usage and examples, and `rx ui` to browse and run commands interactively.
+
 **Configuration & Behavior:**
 
 - [Configuration Reference](docs/configuration/README.md) — Schema, structure, defaults
@@ -99,7 +103,7 @@ Automatic command manifests are opt-in with `outputs.manifests.emit: true`; expl
 **Lifecycle & Execution:**
 
 - [Builtins Reference](docs/builtins/README.md) — Overview and index of all builtins
-- [Embedded Policies](docs/embedded/README.md) — standard and dotnet lifecycle policies
+- [Embedded Policies](docs/embedded/README.md) — all shipped lifecycle and toolchain policies
 - [GitHub Release Policy](docs/embedded/github-release.md) — GitHub tags/releases via containerized `gh`, without workflow shell scripts
 - [GitHub Test and Coverage Reporting](docs/embedded/github-reports.md) — Importable policies for Checks, job summaries, report downloads and coverage thresholds
   - [standard policy](docs/embedded/standard.md)
@@ -108,6 +112,7 @@ Automatic command manifests are opt-in with `outputs.manifests.emit: true`; expl
 **Resources:**
 
 - [Artifact Providers](docs/artifacts/README.md)
+- [Verified artifact handoffs](docs/guides/verified-handoffs.md) — prepare, verify and publish supported outputs without rebuilding
 - [Architecture](docs/ARCHITECTURE.md)
 - [Development Guide](docs/DEVELOPMENT.md)
 
@@ -181,7 +186,7 @@ rx analyze              # Run analysis
 rx verify               # Quality gate (test + analyze)
 rx build                # Build and tag artifacts locally
 rx tag                  # Tag artifacts
-rx push                 # Push artifacts (requires --confirm locally)
+rx push --confirm       # Request publication; runtime push gates still apply
 rx release              # Full pipeline (validate → verify → build → tag)
 rx release --push       # Full pipeline + push
 rx clean                # Remove generated output
@@ -191,7 +196,7 @@ rx clean                # Remove generated output
 
 - `src/` implementation projects
 - `tests/` unit and integration test projects
-- `docs/` architecture and design docs
+- `docs/` user guides, configuration and provider references, architecture and development docs
 
 ## Prerequisites
 

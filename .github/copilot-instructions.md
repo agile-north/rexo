@@ -39,7 +39,8 @@ src/Cli/               Entry point — packs as `rx` dotnet tool
 src/Versioning/        fixed / env / gitversion / minver / nbgv / git providers
 src/Artifacts/         IArtifactProvider + registry
 src/Artifacts.Docker/  Docker build/tag/push
-src/Artifacts.Helm/    Helm OCI chart build/tag/push
+src/Artifacts.Helm/    Classic Helm chart build/tag/push
+src/Artifacts.HelmOci/ Helm OCI chart build/tag/push
 src/Artifacts.NuGet/   dotnet pack/push
 src/Git/               Branch/SHA/remote detector
 src/Ci/                CI provider detector
@@ -56,6 +57,7 @@ Loader: `src/Configuration/RepoConfigurationLoader.cs`.
 
 ## Current status
 
-The implementation is feature-complete per `docs/scope.md`. All 189 tests pass.
-See `docs/todo.md` for the full checklist.
+Use `docs/README.md` to navigate current references and `docs/ROADMAP.md` for remaining work and known limits. `docs/scope.md` and `docs/todo.md` are historical, not authoritative runtime contracts. Run the current build and tests; never rely on historical test counts.
+
+When changing CLI routing, schemas, providers, output contracts or embedded policies, update the relevant user reference, `docs/rexo.instructions.md` when consumer guidance changes, and focused tests. Preserve existing supported invocation behavior. Document commands with optional static metadata; do not evaluate documentation or examples as templates.
 

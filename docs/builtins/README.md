@@ -8,6 +8,7 @@ Scope:
 - Their inputs, internal calls, outputs, side effects, and exit behavior
 
 For embedded policy command flows, see [Embedded Policies Reference](../embedded/README.md).
+For user-facing CLI commands (not step-level `uses:` primitives), see the [CLI reference](../cli.md).
 
 ## Builtin Categories
 

@@ -108,11 +108,16 @@ contract](github-reports.md), especially permissions, matrix scope, and Actions 
 
 ## Policy Details
 
+`rx list` and `rx explain <command>` show the effective repository commands after policy composition. The policy pages describe shipped defaults; a repository can override them. Use `rx run restore` to invoke toolchain dependency restoration; `rx restore` is reserved for policy-lock verification.
+
 - [standard](standard.md) — lifecycle commands, plan/verify/build/release/push
 - [dotnet](dotnet.md) — .NET overlay with opt-in format check, SARIF and vulnerability scan
 - [node](node.md) — Node.js overlay with opt-in format check, SARIF lint and audit
 - [git-tag](git-tag.md) — generic git tag creation for versioned repositories
 - [github-release](github-release.md) — GitHub CLI release publication with guarded exact-commit tags
+- [github-tests](github-tests.md) — Test results and Checks
+- [github-coverage](github-coverage.md) — Coverage reports and thresholds
+- [Shared reporting contract](github-reports.md) — Authentication, outputs and artifact upload
 
 ## Builtins Used By Embedded Templates
 
@@ -222,7 +227,7 @@ Use when you want dotnet-centric command aliases and formatting helpers.
 Common flow:
 
 ```bash
-rx restore
+rx run restore  # restore project dependencies; rx restore verifies policy locks
 rx verify
 rx format
 rx release --push

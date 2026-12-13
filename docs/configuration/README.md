@@ -1,5 +1,7 @@
 # Configuration Reference
 
+Start with [Getting started](../getting-started.md) for a complete runnable configuration, or the [CLI reference](../cli.md) for invocation and inspection. This reference covers the configuration contract.
+
 For GitHub test and coverage display, see [reporting policies](../embedded/github-reports.md):
 import `embedded:github-tests` / `embedded:github-coverage` after the test toolchain and
 configure their documented vars instead of duplicating reporting in workflow steps.
@@ -92,6 +94,7 @@ credential eligibility without publishing.
 
 ## CLI workflow and safety
 
+- `rx list [--include-hidden]` discovers effective commands and aliases. `rx explain <command> [--json]` shows generated usage, static documentation, arguments, options, examples and execution details without executing the inspected command. `rx ui` provides an interactive command browser and execution view. See [Command documentation](commands.md#command-documentation-and-discovery) and the [CLI reference](../cli.md).
 - `rx doctor` performs lightweight runtime/tool availability checks. `rx check [--strict]` inspects
   the effective repository configuration without building, publishing, deploying, resolving configured
   secret providers, or contacting artifact registries. It reports direct credential presence only,
@@ -210,6 +213,10 @@ When `rx init --schema-source local --with-policy` is used, both schema files ar
   "versioning": { ... },
   "artifacts": [ ... ],
   "secrets": { ... },
+  "settings": { ... },
+  "environments": { ... },
+  "environmentSelection": { ... },
+  "capabilities": { ... },
   "runtime": { ... },
   "outputs": { ... }
 }
@@ -351,8 +358,8 @@ Merge behavior:
 
 - Circular references are detected and rejected.
 - Configs are merged breadth-first.
-- Child properties win over base properties.
-- Commands and aliases are merged (child additions take priority).
+- Child properties generally win over base properties. Command definitions have their own composition rules, including policy continuation steps and explicit merge modes; see [Commands](commands.md#command-merge-and-step-operations).
+- Alias maps merge by name; child entries take priority.
 - `vars` and `settings` are **deep-merged**: nested objects merge key by key, so a child can change
   `vars.dotnet.analyze.sarif.enabled` without restating the rest of `vars.dotnet`. Scalars and arrays
   are replaced.
@@ -452,6 +459,20 @@ The last example remains minimal until you explicitly add an `extends` entry.
 
 ---
 
+## Runtime capability requirements
+
+Use `rx capabilities --json` to inspect the active runtime's capability contract. Configurations and policies can require supported capabilities explicitly:
+
+```yaml
+capabilities:
+  contractVersion: "1.0"
+  required:
+    - commands.step-ops.v1
+    - outputs.contract.v1
+```
+
+An unsupported required capability or incompatible declared contract version fails configuration loading. Use the actual catalog returned by the runtime rather than inventing capability names. This contract is separate from the configuration schema version; it does not load plugins or grant privileges.
+
 ## Configuration Sections
 
 Detailed reference for each config section:
@@ -462,3 +483,8 @@ Detailed reference for each config section:
 - [Secrets](secrets.md) — Configure first-class secret providers and named secret items
 - [Runtime](runtime.md) — Configure output, push policy, tests, and analysis settings
 - [Template Variables](templates.md) — Use dynamic variables in step commands
+- [Execution environments](environments.md) — Selection, overlays and local promotion
+- [Containerized steps](containerized-run.md) — Host/container execution
+- [CLI overrides](overrides.md) — Invocation-specific settings
+- [Output contract](output-contract.md) — Structured results and manifests
+- [CI/CD emission](ci-output-emission.md) — CI variables, outputs and publication gates

@@ -161,11 +161,10 @@ Calls:
 - Merge per-artifact push overrides from artifact settings
 - Enforce local explicit confirmation (`confirm`/`push` option)
 - For allowed artifacts: provider `PushAsync(...)`
-- Writes `<outputs.root>/manifest.json` when `outputs.emit=true` (default)
+- Writes `<outputs.root>/manifest.json` only when both `outputs.emit` and `outputs.manifests.emit` are enabled (automatic manifests are opt-in)
 
 Dry-run changes the provider call path: the builtin still evaluates push decisions and
-produces manifest output, but it skips external push operations and marks artifacts as
-successfully simulated.
+produces simulated artifact results (and automatic manifest files only when enabled), but skips external push operations. Simulated artifacts are not published.
 
 Inputs:
 

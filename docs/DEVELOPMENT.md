@@ -172,10 +172,10 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full layer diagram and dependency
 
    public sealed class MyVersionProvider : IVersionProvider
    {
-       public Task<VersionResult> ResolveAsync(VersioningConfig config, CancellationToken ct)
+       public Task<VersionResult> ResolveAsync(VersioningConfig config, Rexo.Core.Models.ExecutionContext context, CancellationToken ct)
        {
-           // ...
-           return Task.FromResult(new VersionResult(...));
+           // Resolve the actual version and source revision using config and context.
+           throw new NotImplementedException(); // Replace with the provider implementation.
        }
    }
    ```
@@ -201,33 +201,31 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full layer diagram and dependency
    MyTypeArtifactProvider.Register(artifactProviders);
    ```
 
+5. Update the repository schema (and applicable policy schema/shared definitions), [provider index](artifacts/README.md), provider-specific settings documentation and tests. Standard lifecycle support does not imply verified handoff support; implement the optional interfaces only when the provider can meet the [handoff contract](artifacts/verified-handoff-providers.md).
+
 ---
 
 ## Adding a New Built-in Primitive
 
-Built-in primitives are step types used as `uses: builtin:my-primitive`.
+Step primitives are invoked through `uses: builtin:<name>`, not CLI root routing.
 
-1. In `ConfigCommandLoader.RegisterBuiltins` (or the `LoadInto` method body), call:
-
-   ```csharp
-   _builtinRegistry.Register("builtin:my-primitive", async (step, ctx, ct) =>
-   {
-       // implementation
-       return new StepResult(step.Id ?? "my-primitive", true, 0, TimeSpan.Zero,
-           new Dictionary<string, object?> { ["message"] = "Done." });
-   });
-   ```
-
-2. Document the new primitive contract in `docs/BUILTINS.md` (and reference it from
-   `docs/configuration/README.md` when needed).
-
----
+1. Extend the appropriate existing `IConfigBuiltinModule` implementation, or create a focused module and compose it in `ConfigCommandLoader.RegisterBuiltins`.
+2. Register the handler in that module's `Register(BuiltinRegistry registry, ConfigBuiltinModuleContext context)` method, using the existing modules as examples.
+3. Define inputs, outputs, cancellation, errors, dry-run behavior and external side effects. Do not bypass runtime safety gates.
+4. Document the primitive in the appropriate [builtins reference](builtins/README.md) page and add focused execution tests.
 
 ## Adding a New CLI Sub-command
 
-1. Add a handler registration in `BuiltinCommandRegistration.CreateDefault`.
-2. Wire the routing in `Program.ExecuteAsync` switch expression (for top-level commands)
-   or in the multi-word resolver.
+1. For a registered builtin, add a handler in `BuiltinCommandRegistration.CreateDefault` using `RegisterBuiltin`.
+2. For a new reserved root route, update `CliCommandRouting` and `Program.ExecuteAsync` consistently. Some CLI-only routes do not use registered handlers; do not advertise them as alias targets unless execution supports that.
+3. Check direct invocation, `rx run`, reserved-name collisions, aliases, inspection, completion and TUI behavior as applicable. Preserve supported existing invocations.
+4. Update [CLI reference](cli.md), global help/list guidance and regression tests.
+
+## Documentation changes
+
+Use [docs/README.md](README.md) to find the authoritative reference. For configuration changes, update schema annotations, the relevant reference and representative examples; for CLI changes, check routing, help, inspection and examples against execution. Update [distributed AI instructions](rexo.instructions.md) when consumer configuration or behavior changes. For provider changes, update capability and limitation statements.
+
+Keep documentation metadata static and optional. Do not execute commands merely to display documentation. Verify new config examples against the current schema; check relative links/anchors and distinguish complete examples from fragments. Run the current build and tests for behavioral changes, and report which documentation examples were actually executed. Avoid copying entire contracts into multiple guides; link to the reference instead.
 
 ---
 

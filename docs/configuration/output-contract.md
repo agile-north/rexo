@@ -157,6 +157,18 @@ Template linkage:
 
 - Contains per-step details (messages, skip markers, extracted outputs, `__version`, `__artifacts`, `__pushDecisions`, etc.).
 
+### Command inspection (`rx explain <command> --json`)
+
+Inspection uses the same `CommandResult` envelope. For a configured command, `Outputs` includes
+`command` (resolved name), `requestedCommand`, `aliases`, `description`, `documentation`, `usage`,
+`arguments`, `options`, `examples`, and `steps`. It also includes applicable configuration context
+(`layers`, `merge`, `maxParallel`, `pushRules`, `versioning`). Argument entries carry name,
+required status and description; option entries carry name, type, description, default and allowed
+values. Steps describe the configured execution rather than observed step results. Missing metadata
+can be null or empty. Built-in-only inspection has a smaller informational result; unknown or
+cyclic aliases fail instead of executing anything. Consumers should tolerate absent/null fields and
+must not treat displayed steps or examples as commands to run automatically.
+
 ## Run Manifest Sidecar (`*-manifest.json`)
 
 Written only when `--json-file` is provided.

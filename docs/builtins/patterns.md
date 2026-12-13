@@ -65,7 +65,7 @@ These mappings are intentionally approximate.
 | `builtin:plan-artifacts` | Read artifact config + context and print a computed plan (no build/tag/push mutation) |
 | `builtin:build-artifacts` | For each artifact provider, run equivalent build (`docker build`, `dotnet pack`, etc.) |
 | `builtin:tag-artifacts` | For each artifact provider, apply version tags (`docker tag`, package version tagging flows) |
-| `builtin:push-artifacts` | Enforce push gates then run provider push (`docker push`, `dotnet nuget push`, etc.), then write `<outputs.root>/manifest.json` when `outputs.emit` is enabled |
+| `builtin:push-artifacts` | Enforce push gates then run provider push (`docker push`, `dotnet nuget push`, etc.), then write `<outputs.root>/manifest.json` when both `outputs.emit` and `outputs.manifests.emit` are enabled |
 
 ### Composite convenience builtins
 

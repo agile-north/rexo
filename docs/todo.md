@@ -1,5 +1,7 @@
 # Rexo Implementation Checklist
 
+> **Historical checklist.** Retained to preserve implementation history and existing links. The current [roadmap](ROADMAP.md) and [documentation index](README.md) supersede status and invocation claims in this file. Do not update historical test counts as a substitute for current build/test evidence.
+
 Last updated: 2026-10-07
 
 This long-lived checklist records implementation against the historical product scope in

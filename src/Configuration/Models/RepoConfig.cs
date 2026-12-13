@@ -74,6 +74,12 @@ public sealed record RepoCommandConfig(
     Dictionary<string, RepoOptionConfig> Options,
     List<RepoStepConfig> Steps)
 {
+    /// <summary>Extended static documentation shown by command inspection.</summary>
+    public string? Documentation { get; init; }
+
+    /// <summary>Example command invocations shown by command inspection.</summary>
+    public string[]? Examples { get; init; }
+
     /// <summary>Command execution detail level: <c>none</c>, <c>summary</c>, or <c>full</c>.</summary>
     public string? Echo { get; init; }
 
@@ -138,7 +144,8 @@ public sealed record RepoArgConfig(
 public sealed record RepoOptionConfig(
     string Type,
     JsonElement? Default = null,
-    string[]? Allowed = null);
+    string[]? Allowed = null,
+    string? Description = null);
 
 public sealed record RepoStepConfig(
     string? Id = null,

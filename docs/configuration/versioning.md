@@ -2,6 +2,8 @@
 
 Configure how Rexo resolves semantic versions and selects version providers.
 
+`rx version` executes the configured or inherited `version` command when registered (for example from `embedded:standard`); otherwise it prints the Rexo tool version. `rx run version` also invokes a configured version command. Use `rx config explain versioning.provider` to inspect the effective provider setting, and `rx explain version` to inspect the command itself.
+
 ---
 
 ## `versioning`

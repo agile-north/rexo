@@ -41,7 +41,15 @@ public sealed class RepoConfigurationLoaderYamlTests
             commands:
               build:
                 description: Build
-                options: {}
+                documentation: |
+                  Builds the project.
+                  Use before packaging.
+                examples:
+                  - rx build
+                options:
+                  configuration:
+                    type: string
+                    description: Build configuration.
                 steps: []
             aliases: {}
             """);
@@ -52,6 +60,9 @@ public sealed class RepoConfigurationLoaderYamlTests
 
             Assert.Equal("yaml-sample", config.Name);
       Assert.True(config.Commands!.ContainsKey("build"));
+            Assert.Equal("Builds the project.\nUse before packaging.\n", config.Commands["build"].Documentation);
+            Assert.Equal(["rx build"], config.Commands["build"].Examples!);
+            Assert.Equal("Build configuration.", config.Commands["build"].Options["configuration"].Description);
     }
         finally
         {
@@ -80,7 +91,13 @@ public sealed class RepoConfigurationLoaderYamlTests
           hidden-helper:
             hidden: true
             description: Hidden helper
-            options: {}
+            documentation: Helper docs.
+            examples:
+              - rx hidden-helper
+            options:
+              verbose:
+                type: bool
+                description: Show detailed output.
             steps: []
         aliases: {}
         """);
@@ -92,6 +109,9 @@ public sealed class RepoConfigurationLoaderYamlTests
       Assert.Equal("yaml-hidden-sample", config.Name);
       Assert.True(config.Commands!.ContainsKey("hidden-helper"));
       Assert.True(config.Commands!["hidden-helper"].Hidden);
+      Assert.Equal("Helper docs.", config.Commands["hidden-helper"].Documentation);
+      Assert.Equal(["rx hidden-helper"], config.Commands["hidden-helper"].Examples!);
+      Assert.Equal("Show detailed output.", config.Commands["hidden-helper"].Options["verbose"].Description);
     }
     finally
     {
@@ -181,7 +201,13 @@ public sealed class RepoConfigurationLoaderYamlTests
             commands:
               secure-check:
                 description: Run secure check
-                options: {}
+                documentation: Checks the secure baseline.
+                examples:
+                  - rx secure-check
+                options:
+                  strict:
+                    type: bool
+                    description: Fail on any issue.
                 steps:
                   - run: echo secure
             aliases:
@@ -195,6 +221,9 @@ public sealed class RepoConfigurationLoaderYamlTests
             Assert.NotNull(policy);
             Assert.NotNull(policy!.Commands);
             Assert.True(policy.Commands!.ContainsKey("secure-check"));
+            Assert.Equal("Checks the secure baseline.", policy.Commands["secure-check"].Documentation);
+            Assert.Equal(["rx secure-check"], policy.Commands["secure-check"].Examples!);
+            Assert.Equal("Fail on any issue.", policy.Commands["secure-check"].Options["strict"].Description);
             Assert.NotNull(policy.Aliases);
             Assert.Equal("secure-check", policy.Aliases!["sc"]);
         }

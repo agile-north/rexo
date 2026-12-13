@@ -16,6 +16,8 @@ internal sealed class RepoCommandConfigJsonConverter : JsonConverter<RepoCommand
 
         var command = new RepoCommandConfig(description, optionsValue, steps)
         {
+            Documentation = ReadOptionalString(root, "documentation"),
+            Examples = ReadOptionalObject<string[]>(root, "examples", options),
             Echo = ReadOptionalString(root, "echo"),
             Hidden = ReadOptionalBool(root, "hidden"),
             Args = ReadOptionalObject<Dictionary<string, RepoArgConfig>>(root, "args", options),
@@ -57,6 +59,17 @@ internal sealed class RepoCommandConfigJsonConverter : JsonConverter<RepoCommand
         if (!string.IsNullOrEmpty(value.Description))
         {
             writer.WriteString("description", value.Description);
+        }
+
+        if (value.Documentation is not null)
+        {
+            writer.WriteString("documentation", value.Documentation);
+        }
+
+        if (value.Examples is not null)
+        {
+            writer.WritePropertyName("examples");
+            JsonSerializer.Serialize(writer, value.Examples, options);
         }
 
         if (value.Hidden.HasValue)

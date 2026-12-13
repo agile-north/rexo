@@ -38,7 +38,7 @@ change, and every other default stays in place. Your repository config always wi
 
 | Command | Steps (ids) | Notes |
 | --- | --- | --- |
-| `restore` | `dotnet-restore` | |
+| `restore` | `dotnet-restore` | Invoke with `rx run restore`; `rx restore` verifies policy locks. |
 | `build` | `dotnet-build` | `--no-restore` |
 | `test` | `dotnet-test` / `dotnet-test-no-coverage` | Exactly one runs depending on coverage. TRX to `outputs.tests.results`, coverage to `outputs.tests.coverage`. |
 | `analyze` | `dotnet-format-check`, `dotnet-sarif-targets`, `dotnet-build-warnings`, `dotnet-build-warnings-no-sarif`, `dotnet-sarif-merge` | See [Analysis](#analysis). |
@@ -141,7 +141,7 @@ See [Containerized run steps](../configuration/containerized-run.md).
 ## Common workflow
 
 ```bash
-rx restore
+rx run restore  # restore project dependencies; rx restore verifies policy locks
 rx verify
 rx format
 rx release --push

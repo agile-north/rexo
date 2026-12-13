@@ -161,11 +161,10 @@ Calls:
 - Merge per-artifact push overrides from artifact settings
 - Enforce local explicit confirmation (`confirm`/`push` option)
 - For allowed artifacts: provider `PushAsync(...)`
-- Writes `<outputs.root>/manifest.json` when `outputs.emit=true` (default)
+- Writes `<outputs.root>/manifest.json` only when both `outputs.emit` and `outputs.manifests.emit` are enabled (automatic manifests are opt-in)
 
 Dry-run changes the provider call path: the builtin still evaluates push decisions and
-produces manifest output, but it skips external push operations and marks artifacts as
-successfully simulated.
+produces simulated artifact results (and automatic manifest files only when enabled), but skips external push operations. Simulated artifacts are not published.
 
 Inputs:
 
@@ -218,7 +217,7 @@ It does not invoke build/test/pack. Configured post-push hooks must be gated sep
 `builtin:verify-artifact-handoff` accepts `with.path` and performs the same inventory,
 identity and provider checks without attempting publication.
 
-Consumers can configure separate seal/publish stages with these primitives.
+Consumers can configure separate seal/publish stages with these primitives. See the [consumer handoff walkthrough](../guides/verified-handoffs.md).
 This repository uses the normal single-job release lifecycle instead.
 
 To run a completed `release`, persist its run manifest, and seal and verify its
@@ -228,6 +227,7 @@ artifacts within one Rexo invocation, a separate command can delegate to it:
 commands:
   prepare:
     steps:
+      - uses: builtin:resolve-version
       - id: completed-release
         command: release
         with:
@@ -246,7 +246,7 @@ The captured manifest represents the completed nested release, not the enclosing
 command. Sealing rejects a failed, skipped or uncaptured release and then applies
 all the ordinary unpublished-run and artifact verification gates. The release
 and subsequent steps share the invocation's version cache; this does not enable
-publication. Configure the release itself to avoid pushing until separately approved.
+publication. Separate verification and publication commands must resolve the current version before invoking the handoff primitives. Configure the release itself to avoid pushing until separately approved.
 The manifest and handoff paths must differ. Only consume either output after a
 successful non-dry-run invocation; a failed or dry-run invocation may leave
 older files in place.

@@ -54,6 +54,10 @@
   "commands": {
     "restore": {
       "description": "Restore .NET dependencies.",
+      "documentation": "Restores dependencies for the configured .NET solution or project. Invoke the configured policy command with rx run restore; rx restore is reserved for verifying policy sources against the lockfile. Set vars.dotnet.solution to target a specific solution; optional restore arguments are supplied through vars.dotnet.restore.extraArgs.",
+      "examples": [
+        "rx run restore"
+      ],
       "container": "{{vars.dotnet.container}}",
       "steps": [
         {
@@ -64,6 +68,10 @@
     },
     "build": {
       "description": "Build .NET projects.",
+      "documentation": "Builds the configured solution or project in vars.dotnet.configuration (Release by default). Restore runs separately; this command uses --no-restore.",
+      "examples": [
+        "rx build"
+      ],
       "container": "{{vars.dotnet.container}}",
       "steps": [
         {
@@ -74,6 +82,10 @@
     },
     "test": {
       "description": "Run .NET tests (coverage on by default; set vars.dotnet.test.coverage.enabled=false to disable).",
+      "documentation": "Runs dotnet test for the configured solution or project. Coverage collection is enabled by default and can be disabled with vars.dotnet.test.coverage.enabled=false.",
+      "examples": [
+        "rx test"
+      ],
       "container": "{{vars.dotnet.container}}",
       "steps": [
         {
@@ -106,6 +118,10 @@
     },
     "analyze": {
       "description": "Run .NET code analysis (analyzer build by default; format check and SARIF are opt-in).",
+      "documentation": "Builds .NET projects with analyzers by default. Format verification and SARIF output are opt-in through vars.dotnet.analyze.format.enabled and vars.dotnet.analyze.sarif.enabled.",
+      "examples": [
+        "rx analyze"
+      ],
       "container": "{{vars.dotnet.container}}",
       "steps": [
         {
@@ -157,6 +173,10 @@
     },
     "format": {
       "description": "Auto-format .NET source files.",
+      "documentation": "Runs dotnet format against the configured solution or project. Additional formatter arguments can be supplied through vars.dotnet.format.extraArgs.",
+      "examples": [
+        "rx format"
+      ],
       "container": "{{vars.dotnet.container}}",
       "steps": [
         {
@@ -167,6 +187,10 @@
     },
     "security": {
       "description": "Report vulnerable NuGet packages (opt-in: vars.dotnet.security.enabled=true).",
+      "documentation": "Checks NuGet packages, including transitive dependencies, for known vulnerabilities. The command is inactive unless vars.dotnet.security.enabled is true.",
+      "examples": [
+        "rx security"
+      ],
       "container": "{{vars.dotnet.container}}",
       "steps": [
         {

@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Rexo.Cli;
 using Rexo.Configuration;
+using Rexo.Execution;
 using Rexo.Templating;
 using Spectre.Console;
 
@@ -37,10 +38,38 @@ public sealed class CliSmokeTests
     }
 
     [Fact]
-    public async Task VersionCommandReturnsSuccess()
+    public async Task VersionCommandWithoutConfiguredCommandDisplaysToolVersion()
     {
-        var exitCode = await Program.ExecuteAsync(["version"], CancellationToken.None);
-        Assert.Equal(0, exitCode);
+        var tempDir = Path.Join(Path.GetTempPath(), $"rexo-tool-version-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var originalDirectory = Environment.CurrentDirectory;
+
+        try
+        {
+            await File.WriteAllTextAsync(Path.Join(tempDir, "rexo.json"), """
+                {
+                  "$schema": "https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json",
+                  "schemaVersion": "1.0",
+                  "name": "sample",
+                  "versioning": { "provider": "fixed", "fallback": "9.8.7" }
+                }
+                """);
+            Environment.CurrentDirectory = tempDir;
+
+            using var result = await ExecuteJsonAsync(["version"]);
+
+            Assert.Equal(BuiltinCommandRegistration.GetVersionResult().Message,
+                result.RootElement.GetProperty("Message").GetString());
+            Assert.DoesNotContain("9.8.7", result.RootElement.GetProperty("Message").GetString() ?? string.Empty, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.CurrentDirectory = originalDirectory;
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, true);
+            }
+        }
     }
 
     [Fact]
@@ -563,11 +592,11 @@ public sealed class CliSmokeTests
             var contentHash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(artifactContent))).ToLowerInvariant();
             var sourceManifestPath = Path.Join(tempDir, "build-manifest.json");
             var originalManifestJson = JsonSerializer.Serialize(new Rexo.Core.Models.RunManifest
-                {
-                    CommitSha = "0123456789abcdef",
-                    ConfigHash = new string('a', 64),
-                    PolicyLockHash = new string('b', 64),
-                    Artifacts =
+            {
+                CommitSha = "0123456789abcdef",
+                ConfigHash = new string('a', 64),
+                PolicyLockHash = new string('b', 64),
+                Artifacts =
                     [
                         new Rexo.Core.Models.ArtifactManifestEntry("nuget", "sample", true, false, ["1.0.0"])
                         {
@@ -575,7 +604,7 @@ public sealed class CliSmokeTests
                             ContentSha256 = contentHash,
                         },
                     ],
-                });
+            });
             await File.WriteAllTextAsync(sourceManifestPath, originalManifestJson);
             Environment.CurrentDirectory = tempDir;
             var manifestArgument = useAbsolutePaths ? sourceManifestPath : Path.GetFileName(sourceManifestPath);
@@ -1262,11 +1291,11 @@ public sealed class CliSmokeTests
         var originalDirectory = Environment.CurrentDirectory;
         var originalSources = Environment.GetEnvironmentVariable("REXO_POLICY_SOURCES");
 
-                try
-                {
-                        await File.WriteAllTextAsync(
-                                Path.Join(tempDir, "rexo.json"),
-                                """
+        try
+        {
+            await File.WriteAllTextAsync(
+                    Path.Join(tempDir, "rexo.json"),
+                    """
                                 {
                                     "$schema": "https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json",
                                     "schemaVersion": "1.0",
@@ -1278,10 +1307,10 @@ public sealed class CliSmokeTests
                                 }
                                 """);
 
-                        var externalPolicy = Path.Join(tempDir, "external.policy.json");
-                        await File.WriteAllTextAsync(
-                                externalPolicy,
-                                """
+            var externalPolicy = Path.Join(tempDir, "external.policy.json");
+            await File.WriteAllTextAsync(
+                    externalPolicy,
+                    """
                                 {
                                     "$schema": "https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/policy.schema.json",
                                     "schemaVersion": "1.0",
@@ -1298,30 +1327,30 @@ public sealed class CliSmokeTests
                                 }
                                 """);
 
-                        Environment.SetEnvironmentVariable("REXO_POLICY_SOURCES", externalPolicy);
-                        Environment.CurrentDirectory = tempDir;
+            Environment.SetEnvironmentVariable("REXO_POLICY_SOURCES", externalPolicy);
+            Environment.CurrentDirectory = tempDir;
 
-                        var listJsonPath = Path.Join(tempDir, "list-remote-policy.json");
-                        var listExitCode = await Program.ExecuteAsync(["--json-file", listJsonPath, "--json", "list"], CancellationToken.None);
-                        Assert.Equal(0, listExitCode);
+            var listJsonPath = Path.Join(tempDir, "list-remote-policy.json");
+            var listExitCode = await Program.ExecuteAsync(["--json-file", listJsonPath, "--json", "list"], CancellationToken.None);
+            Assert.Equal(0, listExitCode);
 
-                        var listOutput = await File.ReadAllTextAsync(listJsonPath);
-                        Assert.Contains("from remote", listOutput, StringComparison.OrdinalIgnoreCase);
+            var listOutput = await File.ReadAllTextAsync(listJsonPath);
+            Assert.Contains("from remote", listOutput, StringComparison.OrdinalIgnoreCase);
 
-                        var commandExitCode = await Program.ExecuteAsync(["from", "remote"], CancellationToken.None);
-                        Assert.Equal(0, commandExitCode);
-                }
-                finally
-                {
-                        Environment.SetEnvironmentVariable("REXO_POLICY_SOURCES", originalSources);
-                        Environment.CurrentDirectory = originalDirectory;
-
-                        if (Directory.Exists(tempDir))
-                        {
-                                Directory.Delete(tempDir, true);
-                        }
-                }
+            var commandExitCode = await Program.ExecuteAsync(["from", "remote"], CancellationToken.None);
+            Assert.Equal(0, commandExitCode);
         }
+        finally
+        {
+            Environment.SetEnvironmentVariable("REXO_POLICY_SOURCES", originalSources);
+            Environment.CurrentDirectory = originalDirectory;
+
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, true);
+            }
+        }
+    }
 
     [Fact]
     public async Task TemplatesListReturnsAllEmbeddedTemplateNames()
@@ -1589,12 +1618,331 @@ public sealed class CliSmokeTests
             // The test command from standard shows its description and steps
             Assert.Contains("test", output, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("Run configured tests", output, StringComparison.OrdinalIgnoreCase);
+            using var explainJson = JsonDocument.Parse(output);
+            var explainOutputs = explainJson.RootElement.GetProperty("Outputs");
+            Assert.Equal("rx test", explainOutputs.GetProperty("usage").GetString());
+            Assert.Contains(
+                "Runs the repository's configured test command.",
+                explainOutputs.GetProperty("documentation").GetString(),
+                StringComparison.Ordinal);
+            Assert.Equal("rx test", explainOutputs.GetProperty("examples")[0].GetString());
         }
         finally
         {
             Environment.CurrentDirectory = originalDirectory;
             if (Directory.Exists(tempDir))
                 Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task ConfiguredCommandArgumentsPreserveDirectRunAliasAndOptionSyntax()
+    {
+        var tempDir = Path.Join(Path.GetTempPath(), $"rexo-option-args-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var originalDirectory = Environment.CurrentDirectory;
+        var originalOut = Console.Out;
+        var originalError = Console.Error;
+
+        try
+        {
+            await File.WriteAllTextAsync(Path.Join(tempDir, "rexo.json"), """
+                {
+                  "$schema": "https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json",
+                  "schemaVersion": "1.0",
+                  "name": "sample",
+                  "commands": {
+                    "single": {
+                      "args": {
+                        "required": { "required": true },
+                        "optional": { "required": false }
+                      },
+                      "options": {
+                        "format": { "type": "string" },
+                        "compress": { "type": "bool", "default": false },
+                        "echo": { "type": "string", "default": "none" }
+                      },
+                      "steps": [
+                        { "run": "echo {{args.required}}~{{args.optional | default('unset')}}~{{options.format | default('unset')}}~{{options.compress | default('false')}}~{{options.echo | default('none')}}" }
+                      ]
+                    },
+                    "multi word": {
+                      "args": {
+                        "required": { "required": true },
+                        "optional": { "required": false }
+                      },
+                      "options": {
+                        "format": { "type": "string" },
+                        "compress": { "type": "bool", "default": false },
+                        "echo": { "type": "string", "default": "none" }
+                      },
+                      "steps": [
+                        { "run": "echo {{args.required}}~{{args.optional | default('unset')}}~{{options.format | default('unset')}}~{{options.compress | default('false')}}~{{options.echo | default('none')}}" }
+                      ]
+                    }
+                  },
+                  "aliases": {
+                    "backup": "multi word",
+                    "chain": "backup"
+                  }
+                }
+                """);
+
+            Environment.CurrentDirectory = tempDir;
+            var cases = new (string[] Args, string Expected)[]
+            {
+                (["multi", "word", "first", "--format", "archive", "second", "--compress", "false"], "first~second~archive~false~none"),
+                (["run", "multi", "word", "first", "--format=archive", "second", "--compress=true"], "first~second~archive~true~none"),
+                (["backup", "first", "--format", "archive", "second", "--compress"], "first~second~archive~true~none"),
+                (["chain", "first", "--format=archive", "second", "--compress", "false"], "first~second~archive~false~none"),
+                (["run", "chain", "first", "--format", "archive", "second", "--compress", "true"], "first~second~archive~true~none"),
+                (["single", "first", "--format=archive"], "first~unset~archive~false~none"),
+                (["run", "single", "first", "second", "--format", "archive", "--compress=false"], "first~second~archive~false~none"),
+                (["--echo", "full", "multi", "word", "first", "second", "--echo=step", "--format=archive"], "first~second~archive~false~step"),
+            };
+
+            foreach (var (args, expected) in cases)
+            {
+                using var stdout = new StringWriter(CultureInfo.InvariantCulture);
+                using var stderr = new StringWriter(CultureInfo.InvariantCulture);
+                Console.SetOut(stdout);
+                Console.SetError(stderr);
+
+                var exitCode = await Program.ExecuteAsync(
+                    [.. args.Prepend("--no-color")],
+                    CancellationToken.None);
+
+                Assert.True(
+                    exitCode == 0,
+                    $"Invocation '{string.Join(" ", args)}' failed with exit code {exitCode}.{Environment.NewLine}{stderr}{stdout}");
+                Assert.Contains(expected, stdout.ToString(), StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("failed", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        finally
+        {
+            Environment.CurrentDirectory = originalDirectory;
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ConfiguredVersionAndRestoreCommandsUseRunRouteWithoutShadowingBuiltins()
+    {
+        var tempDir = Path.Join(Path.GetTempPath(), $"rexo-reserved-commands-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var originalDirectory = Environment.CurrentDirectory;
+        var originalOut = Console.Out;
+        var originalError = Console.Error;
+
+        try
+        {
+            await File.WriteAllTextAsync(Path.Join(tempDir, "rexo.json"), """
+                    {
+                      "$schema": "https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json",
+                      "schemaVersion": "1.0",
+                      "name": "sample",
+                      "commands": {
+                        "version": {
+                          "documentation": "Configured version task.",
+                          "args": { "label": { "required": true } },
+                          "steps": [{ "run": "echo configured-version:{{args.label}}" }]
+                        },
+                        "restore": {
+                          "documentation": "Configured restore task.",
+                          "args": { "target": { "required": true } },
+                          "steps": [{ "run": "echo configured-restore:{{args.target}}" }]
+                        }
+                      }
+                    }
+                    """);
+
+            Environment.CurrentDirectory = tempDir;
+            using var versionExplain = await ExecuteJsonAsync(["explain", "version"]);
+            using var restoreExplain = await ExecuteJsonAsync(["explain", "restore"]);
+
+            var versionOutputs = versionExplain.RootElement.GetProperty("Outputs");
+            Assert.Equal("rx version <label>", versionOutputs.GetProperty("usage").GetString());
+            Assert.Equal("Configured version task.", versionOutputs.GetProperty("documentation").GetString());
+            var restoreOutputs = restoreExplain.RootElement.GetProperty("Outputs");
+            Assert.Equal("rx run restore <target>", restoreOutputs.GetProperty("usage").GetString());
+            Assert.Equal("Configured restore task.", restoreOutputs.GetProperty("documentation").GetString());
+
+            using var stdout = new StringWriter(CultureInfo.InvariantCulture);
+            using var stderr = new StringWriter(CultureInfo.InvariantCulture);
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+            var directVersionExitCode = await Program.ExecuteAsync(["version", "tag"], CancellationToken.None);
+            Assert.Equal(0, directVersionExitCode);
+            Assert.Contains("configured-version:tag", stdout.ToString(), StringComparison.OrdinalIgnoreCase);
+
+            stdout.GetStringBuilder().Clear();
+            var configuredVersionExitCode = await Program.ExecuteAsync(["run", "version", "tag"], CancellationToken.None);
+            Assert.Equal(0, configuredVersionExitCode);
+            Assert.Contains("configured-version:tag", stdout.ToString(), StringComparison.OrdinalIgnoreCase);
+
+            stdout.GetStringBuilder().Clear();
+            var configuredRestoreExitCode = await Program.ExecuteAsync(["run", "restore", "cache"], CancellationToken.None);
+            Assert.Equal(0, configuredRestoreExitCode);
+            Assert.Contains("configured-restore:cache", stdout.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("failed", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Environment.CurrentDirectory = originalDirectory;
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task EmbeddedStandardVersionRunsThroughBothSupportedRoutes()
+    {
+        var tempDir = Path.Join(Path.GetTempPath(), $"rexo-embedded-version-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var originalDirectory = Environment.CurrentDirectory;
+        var originalOut = Console.Out;
+        var originalError = Console.Error;
+
+        try
+        {
+            await File.WriteAllTextAsync(Path.Join(tempDir, "rexo.json"), """
+                {
+                  "$schema": "https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json",
+                  "schemaVersion": "1.0",
+                  "name": "sample",
+                  "extends": ["embedded:standard"],
+                  "versioning": { "provider": "fixed", "fallback": "3.4.5" },
+                  "aliases": { "repo-version": "version" }
+                }
+                """);
+            Environment.CurrentDirectory = tempDir;
+
+            using var explain = await ExecuteJsonAsync(["explain", "version"]);
+            using var aliasExplain = await ExecuteJsonAsync(["explain", "repo-version"]);
+            var outputs = explain.RootElement.GetProperty("Outputs");
+            Assert.Equal("rx version", outputs.GetProperty("usage").GetString());
+            Assert.Contains("rx version", outputs.GetProperty("examples").EnumerateArray().Select(example => example.GetString()));
+            Assert.Contains("rx run version", outputs.GetProperty("examples").EnumerateArray().Select(example => example.GetString()));
+            Assert.Equal("rx repo-version", aliasExplain.RootElement.GetProperty("Outputs").GetProperty("usage").GetString());
+
+            using var stdout = new StringWriter(CultureInfo.InvariantCulture);
+            using var stderr = new StringWriter(CultureInfo.InvariantCulture);
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+
+            var directExitCode = await Program.ExecuteAsync(["--no-color", "--echo", "full", "version"], CancellationToken.None);
+            Assert.Equal(0, directExitCode);
+            Assert.Contains("Resolved version: 3.4.5", stdout.ToString(), StringComparison.Ordinal);
+
+            stdout.GetStringBuilder().Clear();
+            var runExitCode = await Program.ExecuteAsync(["--no-color", "--echo", "full", "run", "version"], CancellationToken.None);
+            Assert.Equal(0, runExitCode);
+            Assert.Contains("Resolved version: 3.4.5", stdout.ToString(), StringComparison.Ordinal);
+
+            stdout.GetStringBuilder().Clear();
+            var aliasExitCode = await Program.ExecuteAsync(["--no-color", "--echo", "full", "repo-version"], CancellationToken.None);
+            Assert.Equal(0, aliasExitCode);
+            Assert.Contains("Resolved version: 3.4.5", stdout.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("failed", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Environment.CurrentDirectory = originalDirectory;
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task CircularAliasInvocationFailsWithoutRecursing()
+    {
+        var tempDir = Path.Join(Path.GetTempPath(), $"rexo-alias-cycle-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var originalDirectory = Environment.CurrentDirectory;
+        var originalOut = Console.Out;
+        var originalError = Console.Error;
+
+        try
+        {
+            await File.WriteAllTextAsync(Path.Join(tempDir, "rexo.json"), """
+                {
+                  "$schema": "https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json",
+                  "schemaVersion": "1.0",
+                  "name": "sample",
+                  "aliases": { "first": "second", "second": "first" }
+                }
+                """);
+
+            Environment.CurrentDirectory = tempDir;
+            using var stdout = new StringWriter(CultureInfo.InvariantCulture);
+            using var stderr = new StringWriter(CultureInfo.InvariantCulture);
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+
+            var exitCode = await Program.ExecuteAsync(["first"], CancellationToken.None);
+
+            Assert.Equal(8, exitCode);
+            Assert.Contains("cycle", $"{stdout}{stderr}", StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Environment.CurrentDirectory = originalDirectory;
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task EmbeddedDotnetRestoreDocumentationUsesRunSubcommand()
+    {
+        var tempDir = Path.Join(Path.GetTempPath(), $"rexo-restore-explain-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var originalDirectory = Environment.CurrentDirectory;
+
+        try
+        {
+            await File.WriteAllTextAsync(Path.Join(tempDir, "rexo.json"), """
+                {
+                  "$schema": "https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json",
+                  "schemaVersion": "1.0",
+                  "name": "sample",
+                  "extends": ["embedded:dotnet"]
+                }
+                """);
+            Environment.CurrentDirectory = tempDir;
+
+            using var result = await ExecuteJsonAsync(["explain", "restore"]);
+
+            var outputs = result.RootElement.GetProperty("Outputs");
+            Assert.Equal("rx run restore", outputs.GetProperty("usage").GetString());
+            Assert.Equal("rx run restore", outputs.GetProperty("examples")[0].GetString());
+            Assert.Contains("reserved for verifying policy sources", outputs.GetProperty("documentation").GetString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.CurrentDirectory = originalDirectory;
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, true);
+            }
         }
     }
 

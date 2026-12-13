@@ -52,14 +52,15 @@ Build must be clean: **0 errors, 0 warnings**. Tests must all pass before commit
 - Template engine with filters (`slug`, `upper`, `lower`, `default(...)`)
 - Core built-in step primitives (validate, resolve-version, artifacts lifecycle, config-resolved, config-materialize, etc.)
 - Policy-overlay commands for toolchains (`test`, `analyze`, `verify` via embedded overlays)
-- Version providers: `fixed`, `env`, `gitversion`, `minver`, `nbgv`, `git`
-- Artifact providers: Docker, NuGet, Helm/Helm OCI, npm, PyPI, Maven, Gradle, RubyGems, Terraform, and generic file packaging
+- Version providers: `auto`, `fixed`, `env`, `gitversion`, `minver`, `nbgv`, `git`
+- Artifact providers: Docker, Docker Compose, NuGet, Helm/Helm OCI, npm, PyPI, Maven, Gradle, RubyGems, Terraform, and generic file packaging
 - Git + CI environment detection
 - Spectre.Console rich output renderer + Blazor/RazorConsole interactive TUI (`rx ui`)
 - Dotnet and node policy overlays for test/analyze/verify flows
 - `extends` config merge, policy-provided commands, parallel step execution, output capture
 - `config resolved` / `config sources` / `config materialize` sub-commands
-- Artifact manifest file output, secret masking, structured error taxonomy
+- Opt-in automatic artifact and command manifests, explicit JSON sidecars, secret masking, structured error taxonomy
+- Static command documentation, generated usage, aliases and structured `rx explain` output; see `docs/cli.md`
 - Full-suite counts change as coverage grows; run the Release build and tests before handoff.
 
 ## What is not yet implemented
@@ -78,8 +79,9 @@ configuration provenance. NuGet push masks API keys in Rexo output, but the key 
 | File | Purpose |
 | ------ | --------- |
 | `AGENTS.md` | Full technical reference for AI agents |
-| `docs/scope.md` | Complete product scope (source of truth) |
-| `docs/todo.md` | Implementation checklist |
+| `docs/README.md` | Current documentation index |
+| `docs/ROADMAP.md` | Current outstanding work and limits |
+| `docs/scope.md` / `docs/todo.md` | Historical design and checklist, not current contracts |
 | `src/Cli/Program.cs` | CLI entry point and routing |
 | `src/Core/Abstractions/` | All interfaces |
 | `src/Core/Models/` | All domain models |

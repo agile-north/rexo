@@ -40,6 +40,8 @@ precreation. This policy does not opt in to automatic command or artifact manife
 
 ## Commands
 
+Invoke the dependency installation command with `rx run restore`. Plain `rx restore` verifies remote policy sources against the lockfile; it does not install Node.js dependencies. Internal command delegation (`command: restore`) continues to target the configured command.
+
 | Command | Steps (ids) |
 | --- | --- |
 | `restore` | `node-install-custom`, `node-install` (npm), `node-install-pnpm`, `node-install-yarn`, `node-install-bun` — exactly one runs |

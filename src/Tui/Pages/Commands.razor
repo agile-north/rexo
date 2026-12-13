@@ -31,13 +31,14 @@
 @code {
     private string search = string.Empty;
 
-    private static readonly string[] BuiltinCommandNames =
-    [
-        "version", "list", "explain", "doctor", "init", "run", "help", "ui",
-        "config resolved", "config sources", "config materialize",
-    ];
+    private static readonly HashSet<string> BuiltinCommandNames =
+        BuiltinCommandRegistration.CreateDefault().Names.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    private sealed record CommandEntry(string Name, string Source, string? Description, int StepCount);
+    private sealed record CommandEntry(
+        string Name,
+        string Source,
+        string? Description,
+        int StepCount);
 
     private IReadOnlyList<CommandEntry> AllCommands => TuiRuntimeContext.Executor.Registry.Names
         .Select(BuildEntry)
@@ -67,37 +68,88 @@
     private CommandEntry BuildEntry(string name)
     {
         var config = TuiRuntimeContext.Config;
+        var commands = config?.Commands;
+        var aliases = config?.Aliases;
 
-        if (config?.Commands?.TryGetValue(name, out var cmd) == true)
+        if (TryGetAliasTarget(aliases, name, out var aliasTarget))
         {
-            return new CommandEntry(
-                Name: name,
-                Source: "config",
-                Description: cmd.Description,
-                StepCount: cmd.Steps?.Count ?? 0);
-        }
-
-        if (config?.Aliases?.TryGetValue(name, out var aliasTarget) == true)
-        {
-            var targetStepCount = 0;
-            if (aliasTarget is not null && config.Commands?.TryGetValue(aliasTarget, out var targetCmd) == true)
+            var resolvedName = name;
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while (TryGetAliasTarget(aliases, resolvedName, out var target) &&
+                   visited.Add(resolvedName))
             {
-                targetStepCount = targetCmd.Steps?.Count ?? 0;
+                resolvedName = target;
             }
 
-            return new CommandEntry(
-                Name: name,
-                Source: "alias",
-                Description: aliasTarget is null ? "alias" : $"-> {aliasTarget}",
-                StepCount: targetStepCount);
+            if (visited.Contains(resolvedName))
+            {
+                return new CommandEntry(name, "alias", "Alias cycle", 0);
+            }
+
+            if (TryGetCommandConfig(commands, resolvedName, out var targetCommand, out _))
+            {
+                return new CommandEntry(name, "alias", targetCommand.Description, targetCommand.Steps.Count);
+            }
+
+            return new CommandEntry(name, "alias", $"-> {aliasTarget}", 0);
         }
 
-        if (BuiltinCommandNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+        if (TryGetCommandConfig(commands, name, out var cmd, out _))
+        {
+            return new CommandEntry(name, "config", cmd.Description, cmd.Steps.Count);
+        }
+
+        if (BuiltinCommandNames.Contains(name))
         {
             return new CommandEntry(name, "builtin", GetBuiltinDescription(name), 0);
         }
 
         return new CommandEntry(name, "runtime", null, 0);
+    }
+
+    private static bool TryGetAliasTarget(
+        IReadOnlyDictionary<string, string>? aliases,
+        string alias,
+        out string target)
+    {
+        if (aliases is not null)
+        {
+            foreach (var (name, value) in aliases)
+            {
+                if (string.Equals(name, alias, StringComparison.OrdinalIgnoreCase))
+                {
+                    target = value;
+                    return true;
+                }
+            }
+        }
+
+        target = string.Empty;
+        return false;
+    }
+
+    private static bool TryGetCommandConfig(
+        IReadOnlyDictionary<string, RepoCommandConfig>? commands,
+        string commandName,
+        out RepoCommandConfig command,
+        out string registeredName)
+    {
+        if (commands is not null)
+        {
+            foreach (var (name, value) in commands)
+            {
+                if (string.Equals(name, commandName, StringComparison.OrdinalIgnoreCase))
+                {
+                    command = value;
+                    registeredName = name;
+                    return true;
+                }
+            }
+        }
+
+        command = null!;
+        registeredName = string.Empty;
+        return false;
     }
 
     private static string? GetBuiltinDescription(string name) => name switch

@@ -135,6 +135,19 @@
           "type": "string",
           "description": "Human-readable command summary shown in help/list output."
         },
+        "documentation": {
+          "type": "string",
+          "description": "Optional extended, static command documentation shown by rx explain.",
+          "markdownDescription": "Optional multiline, static documentation describing purpose, behavior, prerequisites, and usage. Displayed verbatim by `rx explain`; it is not template-rendered."
+        },
+        "examples": {
+          "type": "array",
+          "description": "Example command invocation strings shown by rx explain.",
+          "markdownDescription": "Example invocation strings shown by `rx explain`. Examples are display-only and are not executed.",
+          "items": {
+            "type": "string"
+          }
+        },
         "args": {
           "type": "object",
           "description": "Positional argument declarations keyed by argument name.",
@@ -377,6 +390,11 @@
           "items": {
             "type": "string"
           }
+        },
+        "description": {
+          "type": "string",
+          "description": "Human-readable explanation of the option shown by rx explain.",
+          "markdownDescription": "Optional explanation of this option's purpose and behavior, shown by `rx explain`."
         }
       }
     },

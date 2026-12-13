@@ -17,6 +17,7 @@ single config file and run identically locally and in CI.
 
 ## Documentation
 
+- **CLI reference and command resolution**: https://github.com/agile-north/rexo/blob/release/next/docs/cli.md
 - **Full configuration reference**: https://github.com/agile-north/rexo/blob/release/next/docs/configuration/README.md
 - **Rexo schema** (all valid config fields with types): https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
 - **Policy schema** (all valid policy fields with types): https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/policy.schema.json
@@ -51,7 +52,9 @@ YAML files start with a `# yaml-language-server: $schema=...` modeline for edito
 "commands": {
   "build": {
     "description": "Build the project",
-    "options": { "configuration": { "type": "string", "default": "Release" } },
+    "documentation": "Builds the configured project using the selected configuration.",
+    "examples": ["rx build", "rx build --configuration Debug"],
+    "options": { "configuration": { "type": "string", "default": "Release", "description": "Build configuration" } },
     "args":    { "target":        { "required": false } },
     "steps": [
       { "run": "dotnet build -c {{options.configuration}}" },
@@ -61,6 +64,12 @@ YAML files start with a `# yaml-language-server: $schema=...` modeline for edito
   }
 }
 ```
+
+Use `description` for the short `rx list` summary; optional `documentation` and `examples`
+are static text for `rx explain`, not executable templates. Add option and argument descriptions.
+Generated usage is derived from the declaration; do not maintain a second usage grammar.
+Documentation follows the command merge rules; do not assume an empty child field overrides
+base metadata in every mode. See the commands reference for precedence.
 
 Each step uses exactly one of:
 - `"run"` — shell command (supports `{{variable}}` templates)
@@ -75,7 +84,7 @@ Each step uses exactly one of:
 | `builtin:resolve-version` | Run the version provider; populate `context.Version` |
 | `builtin:build-artifacts` | Build all configured artifacts |
 | `builtin:tag-artifacts` | Tag artifacts with version tags |
-| `builtin:push-artifacts` | Push artifacts; write `<outputs.root>/manifest.json` when `outputs.emit` is enabled |
+| `builtin:push-artifacts` | Push artifacts; write `<outputs.root>/manifest.json` only when `outputs.emit` and `outputs.manifests.emit` are enabled |
 | `builtin:config-resolved` | Print the merged config as JSON |
 | `builtin:config-materialize` | Write provider config files (e.g. `GitVersion.yml`) |
 
@@ -86,11 +95,11 @@ Each step uses exactly one of:
 
 | Variable | Value |
 | --- | --- |
-| `{{args.<name>}}` | CLI positional/named argument |
+| `{{args.<name>}}` | CLI positional argument mapped to its declared name |
 | `{{options.<name>}}` | CLI option flag |
 | `{{env.<VAR>}}` | Environment variable |
 | `{{version.semVer}}` | Resolved semantic version |
-| `{{steps.<id>.output.<key>}}` | Output from a completed step |
+| `{{steps.<id>.outputs.<key>}}` | Output from a completed step |
 
 Filters: `| slug`, `| upper`, `| lower`, `| default(fallback)`, `| coalesce(a, b, 'fallback')`; coalescing operator: `??`
 
@@ -99,7 +108,7 @@ Filters: `| slug`, `| upper`, `| lower`, `| default(fallback)`, `| coalesce(a, b
 ```jsonc
 "versioning": {
   "provider": "auto",         // auto | fixed | env | git | gitversion | minver | nbgv
-  "settings": { "fallback": "0.1.0" }
+  "fallback": "0.1.0"
 }
 ```
 
@@ -114,7 +123,7 @@ Filters: `| slug`, `| upper`, `| lower`, `| default(fallback)`, `| coalesce(a, b
 
 ### Policy files
 
-Policy files have the same schema as `rexo.json`. They provide org-level default commands
+Policy files use `policy.schema.json`, a distinct contract with shared command and defaults structures; do not assume every repository-level field is valid in a policy. They provide org-level default commands
 (e.g. `ci`, `release`) that are merged with the repository config. Create one with:
 
 ```bash
@@ -186,7 +195,11 @@ The embedded GitHub release policy uses internal context and does not depend on 
 
 ```bash
 rx list                      # list all available commands (config + policy + built-ins)
-rx explain <command>         # show description, args, options, and steps
+rx explain <command>         # show usage, documentation, args, options, examples and steps
+rx explain <command> --json  # structured inspection; does not execute the command
+rx list --include-hidden     # include hidden helper commands
+rx ui                        # interactive command browser and execution
+rx capabilities --json       # inspect supported capability contract
 rx graph <command>           # inspect effective steps as text, JSON, or Mermaid
 rx completion <shell>        # generate bash, zsh, fish, or PowerShell command completions
 rx config sources            # show which config files were loaded
@@ -197,6 +210,17 @@ rx secrets doctor            # validate configured secret resolution safely
 rx policies list             # list importable embedded policies
 rx policies show github-release # inspect the shipped GitHub release policy
 ```
+
+Direct invocation is preferred. Use `rx run <command>` for configured names reserved by the CLI.
+`rx restore` verifies policy locks; `rx run restore` restores dependencies when a toolchain policy
+defines it. `rx version` executes a configured/inherited version command if present, otherwise
+prints the tool version. Use `rx config explain versioning.provider` for provider configuration.
+
+For verified artifact handoffs, use `builtin:seal-artifact-handoff`, `builtin:verify-artifact-handoff`
+and `builtin:push-artifact-handoff` only with supported providers. NuGet and generic support
+verified publication; Docker OCI archive mode is verification-only and cannot publish.
+Resolve the current version before sealing, verifying or publishing a handoff. Do not rebuild or rediscover outputs during verified publication; retain the original evidence,
+receipt and files, and apply all publication gates. See the [provider capability matrix](https://github.com/agile-north/rexo/blob/release/next/docs/artifacts/README.md) and [handoff guide](https://github.com/agile-north/rexo/blob/release/next/docs/guides/verified-handoffs.md).
 
 `rx check` does not build, publish, deploy, or resolve secret values. Use `rx secrets preflight`
 when you need to verify that required secret providers can currently resolve their values.

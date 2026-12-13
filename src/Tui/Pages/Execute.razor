@@ -9,10 +9,24 @@
             {
                 <Panel Title="Command Metadata" Border="BoxBorder.Rounded" BorderColor="Color.Aqua" Expand="true">
                     <Rows>
+                        <Markup Content="@($"Usage: {CommandDocumentationFormatter.BuildUsage(DecodedCommand, commandConfig, UseRunInvocation)}")" Foreground="Color.Grey70" />
                         <Markup Content="@GetCommandDescription()" Foreground="Color.Grey70" />
                         <Markup Content="@($"args: {commandConfig.Args?.Count ?? 0} | options: {commandConfig.Options?.Count ?? 0} | steps: {commandConfig.Steps?.Count ?? 0}")" Foreground="Color.Grey70" />
+                        @if (!string.IsNullOrWhiteSpace(commandConfig.Documentation))
+                        {
+                            <Markup Content="@commandConfig.Documentation" Foreground="Color.Grey70" />
+                        }
+                        @foreach (var example in commandConfig.Examples ?? [])
+                        {
+                            <Markup Content="@($"Example: {example}")" Foreground="Color.Grey70" />
+                        }
                     </Rows>
                 </Panel>
+            }
+
+            @if (!string.IsNullOrWhiteSpace(aliasIssue))
+            {
+                <Markup Content="@aliasIssue" Foreground="Color.Yellow" />
             }
 
             @if (commandConfig is not null)
@@ -24,6 +38,10 @@
                             <Markup Content="Arguments" Foreground="Color.Grey70" Decoration="Decoration.Bold" />
                             @foreach (var (name, arg) in commandConfig.Args)
                             {
+                                @if (!string.IsNullOrWhiteSpace(arg.Description))
+                                {
+                                    <Markup Content="@CommandDocumentationFormatter.FormatArgument(name, arg)" Foreground="Color.Grey70" />
+                                }
                                 <TextInput Value="@GetArgValue(name)" ValueChanged="@(v => SetArgValue(name, v))" Placeholder="@(arg.Required ? "required" : "optional")" Expand="true" />
                             }
                         }
@@ -33,7 +51,8 @@
                             <Markup Content="Options" Foreground="Color.Grey70" Decoration="Decoration.Bold" />
                             @foreach (var (name, option) in commandConfig.Options)
                             {
-                                @if (string.Equals(option.Type, "bool", StringComparison.OrdinalIgnoreCase))
+                                <Markup Content="@CommandDocumentationFormatter.FormatOption(name, option)" Foreground="Color.Grey70" />
+                                @if (CommandDocumentationFormatter.IsBooleanOption(option.Type))
                                 {
                                     <TextButton Content="@($"--{name}: {GetOptionValue(name) ?? "false"}")" OnClick="@(() => ToggleBoolOption(name))" BackgroundColor="Color.Grey" FocusedColor="Color.DeepSkyBlue1" />
                                 }
@@ -86,14 +105,39 @@
     private CommandResult? result;
     private bool isRunning;
     private RepoCommandConfig? commandConfig;
+    private string? aliasIssue;
     private Dictionary<string, string> argValues = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, string?> optionValues = new(StringComparer.OrdinalIgnoreCase);
     private DateTimeOffset runningSince;
     private string elapsedLabel = "0.0s";
+    private bool UseRunInvocation =>
+        CliCommandRouting.RequiresRunPrefix(
+            DecodedCommand,
+            TuiRuntimeContext.Executor.Registry.TryResolveConfigured(DecodedCommand, out _));
 
     protected override void OnInitialized()
     {
-        if (TuiRuntimeContext.Config?.Commands?.TryGetValue(DecodedCommand, out var cfg) == true)
+        var config = TuiRuntimeContext.Config;
+        var resolvedName = DecodedCommand;
+        var visitedAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var isAlias = false;
+        while (TryGetAliasTarget(
+            TuiRuntimeContext.Executor.Registry,
+            config?.Aliases,
+            resolvedName,
+            out var target))
+        {
+            isAlias = true;
+            if (!visitedAliases.Add(resolvedName))
+            {
+                aliasIssue = $"Alias cycle detected while resolving '{DecodedCommand}'.";
+                return;
+            }
+
+            resolvedName = target;
+        }
+
+        if (TryGetCommandConfig(config?.Commands, resolvedName, out var cfg, out _))
         {
             commandConfig = cfg;
 
@@ -115,6 +159,64 @@
                 }
             }
         }
+        else if (isAlias)
+        {
+            if (!TuiRuntimeContext.Executor.Registry.TryResolve(resolvedName, out _))
+            {
+                aliasIssue = $"Alias '{DecodedCommand}' resolves to '{resolvedName}', which is not an executable command.";
+            }
+        }
+    }
+
+    private static bool TryGetAliasTarget(
+        CommandRegistry registry,
+        IReadOnlyDictionary<string, string>? aliases,
+        string alias,
+        out string target)
+    {
+        if (registry.TryGetAliasTarget(alias, out target))
+        {
+            return true;
+        }
+
+        if (aliases is not null)
+        {
+            foreach (var (name, value) in aliases)
+            {
+                if (string.Equals(name, alias, StringComparison.OrdinalIgnoreCase))
+                {
+                    target = value;
+                    return true;
+                }
+            }
+        }
+
+        target = string.Empty;
+        return false;
+    }
+
+    private static bool TryGetCommandConfig(
+        IReadOnlyDictionary<string, RepoCommandConfig>? commands,
+        string commandName,
+        out RepoCommandConfig command,
+        out string registeredName)
+    {
+        if (commands is not null)
+        {
+            foreach (var (name, value) in commands)
+            {
+                if (string.Equals(name, commandName, StringComparison.OrdinalIgnoreCase))
+                {
+                    command = value;
+                    registeredName = name;
+                    return true;
+                }
+            }
+        }
+
+        command = null!;
+        registeredName = string.Empty;
+        return false;
     }
 
     private async Task RunAsync()

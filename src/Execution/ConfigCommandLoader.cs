@@ -64,19 +64,20 @@ public sealed class ConfigCommandLoader
                 ? environmentCommand
                 : commandConfig;
 
-            registry.Register(name, (invocation, ct) =>
+            registry.RegisterConfigured(name, (invocation, ct) =>
                 ExecuteWithRunEvidenceAsync(name, cmd, executionConfig, environmentConfig, invocation, repositoryRoot, commandExecutor, ct));
         }
 
-        foreach (var (alias, target) in config.Aliases ?? [])
+        var configuredAliases = CreateAliasMap(config.Aliases);
+        foreach (var (alias, target) in configuredAliases)
         {
             var aliasName = alias;
             var targetName = target;
 
-            registry.Register(aliasName, (invocation, ct) =>
-                registry.TryResolve(targetName, out var handler) && handler is not null
-                    ? handler(invocation, ct)
-                    : Task.FromResult(CommandResult.Fail(aliasName, 8, $"Alias target '{targetName}' not found.")));
+            registry.RegisterConfiguredAlias(
+                aliasName,
+                targetName,
+                CreateAliasHandler(aliasName, targetName, configuredAliases, registry));
         }
     }
 
@@ -106,26 +107,74 @@ public sealed class ConfigCommandLoader
                 var cmd = executionConfig.Commands?.TryGetValue(name, out var environmentCommand) == true
                     ? environmentCommand
                     : commandConfig;
-                registry.Register(name, (invocation, ct) =>
+                registry.RegisterConfigured(name, (invocation, ct) =>
                     ExecuteWithRunEvidenceAsync(name, cmd, executionConfig, environmentConfig, invocation, repositoryRoot, commandExecutor, ct));
             }
         }
 
         if (policy.Aliases is { Count: > 0 })
         {
+            var aliasTargets = CreateAliasMap(policy.Aliases);
+            foreach (var (alias, target) in CreateAliasMap(config.Aliases))
+            {
+                aliasTargets[alias] = target;
+            }
+
             foreach (var (alias, target) in policy.Aliases)
             {
                 if (registry.TryResolve(alias, out _)) continue; // repo.json wins
 
                 var aliasName = alias;
                 var targetName = target;
-                registry.Register(aliasName, (invocation, ct) =>
-                    registry.TryResolve(targetName, out var handler) && handler is not null
-                        ? handler(invocation, ct)
-                        : Task.FromResult(CommandResult.Fail(aliasName, 8, $"Alias target '{targetName}' not found.")));
+                registry.RegisterConfiguredAlias(
+                    aliasName,
+                    targetName,
+                    CreateAliasHandler(aliasName, targetName, aliasTargets, registry));
             }
         }
     }
+
+    private static Dictionary<string, string> CreateAliasMap(IReadOnlyDictionary<string, string>? aliases)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (aliases is not null)
+        {
+            foreach (var (alias, target) in aliases)
+            {
+                result[alias] = target;
+            }
+        }
+
+        return result;
+    }
+
+    private static Func<CommandInvocation, CancellationToken, Task<CommandResult>> CreateAliasHandler(
+        string aliasName,
+        string targetName,
+        IReadOnlyDictionary<string, string>? aliases,
+        CommandRegistry registry) =>
+        (invocation, cancellationToken) =>
+        {
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { aliasName };
+            var current = targetName;
+            while (true)
+            {
+                if (!visited.Add(current))
+                {
+                    return Task.FromResult(CommandResult.Fail(aliasName, 8, $"Alias cycle detected while resolving '{aliasName}'."));
+                }
+
+                if (aliases?.TryGetValue(current, out var nextTarget) == true)
+                {
+                    current = nextTarget;
+                    continue;
+                }
+
+                return registry.TryResolve(current, out var handler) && handler is not null
+                    ? handler(invocation, cancellationToken)
+                    : Task.FromResult(CommandResult.Fail(aliasName, 8, $"Alias target '{current}' not found."));
+            }
+        };
 
     private void RegisterBuiltins(RepoConfig config, string repositoryRoot)
     {
@@ -1582,6 +1631,8 @@ public sealed class ConfigCommandLoader
             commandConfig.Options ?? [],
             BuildCommandSteps(commandConfig))
         {
+            Documentation = commandConfig.Documentation,
+            Examples = commandConfig.Examples,
             Hidden = commandConfig.Hidden,
             Echo = commandConfig.Echo,
             Args = commandConfig.Args ?? [],

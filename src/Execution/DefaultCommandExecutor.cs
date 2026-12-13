@@ -19,9 +19,29 @@ public sealed class DefaultCommandExecutor : ICommandExecutor
         CommandInvocation invocation,
         CancellationToken cancellationToken)
     {
-        if (_registry.TryResolve(commandName, out var handler) && handler is not null)
+        return ExecuteResolvedAsync(commandName, invocation, useBuiltin: false, cancellationToken);
+    }
+
+    public Task<CommandResult> ExecuteBuiltinAsync(
+        string commandName,
+        CommandInvocation invocation,
+        CancellationToken cancellationToken)
+    {
+        return ExecuteResolvedAsync(commandName, invocation, useBuiltin: true, cancellationToken);
+    }
+
+    private Task<CommandResult> ExecuteResolvedAsync(
+        string commandName,
+        CommandInvocation invocation,
+        bool useBuiltin,
+        CancellationToken cancellationToken)
+    {
+        var resolved = useBuiltin
+            ? _registry.TryResolveBuiltin(commandName, out var builtinHandler)
+            : _registry.TryResolve(commandName, out builtinHandler);
+        if (resolved && builtinHandler is not null)
         {
-            return handler(invocation, cancellationToken);
+            return builtinHandler(invocation, cancellationToken);
         }
 
         // Suggest similar commands using Levenshtein distance

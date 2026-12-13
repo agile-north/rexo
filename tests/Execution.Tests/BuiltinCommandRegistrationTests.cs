@@ -14,6 +14,9 @@ public sealed class BuiltinCommandRegistrationTests
             JsonFile: null,
             WorkingDirectory: "C:\\repo");
 
+    private static CommandInvocation ExplainInvocation(string commandName) =>
+        EmptyInvocation() with { Args = new Dictionary<string, string> { ["command"] = commandName } };
+
     [Fact]
     public async Task VersionCommandReturnsSuccess()
     {
@@ -994,7 +997,7 @@ public sealed class BuiltinCommandRegistrationTests
     }
 
     [Fact]
-    public async Task ExplainAliasWithNoMatchingCommandShowsAliasOnly()
+    public async Task ExplainAliasToCliOnlyBuiltinReportsUnresolvableAlias()
     {
         var config = new RepoConfig(
             Name: "test",
@@ -1014,9 +1017,124 @@ public sealed class BuiltinCommandRegistrationTests
 
         var result = await executor.ExecuteAsync("explain", invocation, CancellationToken.None);
 
-        Assert.True(result.Success);
+        Assert.False(result.Success);
         Assert.Contains("r", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("restore", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ExplainChainedRegisteredAliasesResolveToBuiltin()
+    {
+        var registry = BuiltinCommandRegistration.CreateDefault();
+        Func<CommandInvocation, CancellationToken, Task<CommandResult>> handler =
+            (_, _) => Task.FromResult(CommandResult.Ok("version", "1.0.0"));
+        registry.RegisterConfiguredAlias("short-version", "version", handler);
+        registry.RegisterConfiguredAlias("v", "short-version", handler);
+        var executor = new DefaultCommandExecutor(registry);
+
+        var result = await executor.ExecuteAsync("explain", ExplainInvocation("v"), CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Contains("Alias: v", result.Message ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("short-version", result.Message ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("Built-in command: version", result.Message ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExplainAliasWithUnresolvedTargetReturnsFailure()
+    {
+        var config = new RepoConfig(
+            Name: "test",
+            Commands: new Dictionary<string, RepoCommandConfig>(),
+            Aliases: new Dictionary<string, string> { ["r"] = "missing" });
+        var executor = new DefaultCommandExecutor(BuiltinCommandRegistration.CreateDefault(config));
+
+        var result = await executor.ExecuteAsync("explain", ExplainInvocation("r"), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Contains("missing", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ExplainAliasCycleReturnsFailure()
+    {
+        var config = new RepoConfig(
+            Name: "test",
+            Commands: new Dictionary<string, RepoCommandConfig>(),
+            Aliases: new Dictionary<string, string> { ["first"] = "second", ["second"] = "first" });
+        var executor = new DefaultCommandExecutor(BuiltinCommandRegistration.CreateDefault(config));
+
+        var result = await executor.ExecuteAsync("explain", ExplainInvocation("first"), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Contains("cycle", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ExplainAliasShowsResolvedCommandDocumentationAndStructuredUsage()
+    {
+        var command = new RepoCommandConfig(
+            Description: "Create a database backup",
+            Options: new Dictionary<string, RepoOptionConfig>
+            {
+                ["compress"] = new(
+                    "bool",
+                    JsonSerializer.SerializeToElement(false),
+                    Description: "Compress the output."),
+                ["format"] = new(
+                    "string",
+                    JsonSerializer.SerializeToElement("archive"),
+                    ["archive", "sql"],
+                    "Output format."),
+            },
+            Steps: [new RepoStepConfig { Run = "echo {{secrets.token}}" }])
+        {
+            Documentation = "Creates a backup.\nDocumentation stays static: {{secrets.token}}",
+            Examples = ["rx db customers --compress"],
+            Args = new Dictionary<string, RepoArgConfig>
+            {
+                ["database"] = new(Required: true, Description: "Database to back up."),
+                ["destination"] = new(Required: false, Description: "Optional output path."),
+            },
+        };
+        var config = new RepoConfig(
+            Name: "test",
+            Commands: new Dictionary<string, RepoCommandConfig> { ["database backup"] = command },
+            Aliases: new Dictionary<string, string>
+            {
+                ["db"] = "backup",
+                ["backup"] = "Database Backup",
+            });
+        var executor = new DefaultCommandExecutor(BuiltinCommandRegistration.CreateDefault(config));
+        var invocation = new CommandInvocation(
+            new Dictionary<string, string> { ["command"] = "db" },
+            new Dictionary<string, string?>(),
+            Json: false,
+            JsonFile: null,
+            WorkingDirectory: "C:\\repo");
+
+        var result = await executor.ExecuteAsync("explain", invocation, CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Contains("Usage: rx db <database> [<destination>] [--compress] [--format <value>]", result.Message);
+        Assert.Contains("Documentation stays static: {{secrets.token}}", result.Message);
+        Assert.Contains("Compress the output.", result.Message);
+        Assert.Contains("Output format.", result.Message);
+        Assert.Contains("default: archive", result.Message);
+        Assert.Contains("allowed: archive, sql", result.Message);
+        Assert.Contains("rx db customers --compress", result.Message);
+        Assert.Equal("database backup", result.Outputs["command"]);
+        Assert.Equal("rx db <database> [<destination>] [--compress] [--format <value>]", result.Outputs["usage"]);
+
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(result));
+        var outputs = json.RootElement.GetProperty("Outputs");
+        Assert.Equal("Creates a backup.\nDocumentation stays static: {{secrets.token}}", outputs.GetProperty("documentation").GetString());
+        Assert.Equal("Output format.", outputs.GetProperty("options")[1].GetProperty("description").GetString());
+        Assert.Equal("string", outputs.GetProperty("options")[1].GetProperty("type").GetString());
+        Assert.Equal("archive", outputs.GetProperty("options")[1].GetProperty("default").GetString());
+        Assert.Equal("sql", outputs.GetProperty("options")[1].GetProperty("allowed")[1].GetString());
+        Assert.Equal("Database to back up.", outputs.GetProperty("arguments")[0].GetProperty("description").GetString());
+        Assert.Equal("echo {{secrets.token}}", outputs.GetProperty("steps")[0].GetProperty("body").GetString());
     }
 
     [Fact]
@@ -1057,6 +1175,30 @@ public sealed class BuiltinCommandRegistrationTests
         Assert.Contains("config sources", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("config materialize", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("explain version", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ListKeepsCommandDocumentationOutOfConciseDescriptions()
+    {
+        var config = new RepoConfig(
+            Name: "test",
+            Commands: new Dictionary<string, RepoCommandConfig>
+            {
+                ["backup"] = new(
+                    Description: "Create a backup",
+                    Options: [],
+                    Steps: [])
+                {
+                    Documentation = "Long guidance for backup.",
+                },
+            },
+            Aliases: new Dictionary<string, string>());
+        var executor = new DefaultCommandExecutor(BuiltinCommandRegistration.CreateDefault(config));
+
+        var result = await executor.ExecuteAsync("list", EmptyInvocation(), CancellationToken.None);
+
+        Assert.Contains("Create a backup", result.Message);
+        Assert.DoesNotContain("Long guidance for backup", result.Message);
     }
 
     [Fact]

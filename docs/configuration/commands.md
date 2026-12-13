@@ -12,6 +12,8 @@ Each key is a command name (spaces allowed for multi-word commands).
 "commands": {
   "build": {
     "description": "Build the project",
+    "documentation": "Builds the configured solution using the selected configuration.",
+    "examples": ["rx build", "rx build --configuration Debug"],
     "echo": "summary",            // optional: none | summary | full
     "hidden": false,              // optional: omit from default discovery when true
     "requiresEnvironment": true,  // optional: require a selected execution environment
@@ -19,7 +21,11 @@ Each key is a command name (spaces allowed for multi-word commands).
     "requiredSecrets": ["apiKey"], // optional: preflight logical secrets before any step
     "before": "gh",                // optional hook: string command alias
     "options": {
-      "configuration": { "type": "string", "default": "Release" }
+      "configuration": {
+        "type": "string",
+        "default": "Release",
+        "description": "Build configuration to use"
+      }
     },
     "args": {
       "target": { "required": false, "description": "Build target" }
@@ -32,6 +38,52 @@ Each key is a command name (spaces allowed for multi-word commands).
   }
 }
 ```
+
+### Command documentation and discovery
+
+`description` remains the concise summary used by `rx list`. Optional `documentation`
+and `examples` provide extended, static guidance for `rx explain`; documentation is
+displayed as-authored and is not template-rendered. Option `description` explains the
+option's purpose. `rx explain <command>` generates usage syntax from the declared
+arguments and options and includes their descriptions, types, defaults, allowed values,
+examples, and the existing step details. Explaining an alias shows its resolved
+command's documentation. Use `rx explain <command> --json` for the same information
+as structured JSON. Omitting these fields preserves the concise, backward-compatible
+inspection output.
+
+Documentation metadata follows command composition:
+
+| Merge behavior | Documentation / examples precedence |
+| --- | --- |
+| Ordinary replacement or `replace` | Child definition only. |
+| `layer` | Base definition only. |
+| `append` | Base, falling back to child when absent. |
+| `prepend` | Child, falling back to base when absent. |
+| `wrap` | Wrapper, falling back to wrapped command when absent. |
+| Step operations | Explicit child metadata, otherwise base. |
+| Implicit policy composition | Self-referential continuation determines wrapper; otherwise base wins unless a default merge mode applies. |
+
+Option objects continue to use their existing replacement behavior. A replacement option does not inherit individual metadata fields from the old option.
+
+Omitted `documentation` or `examples` means “no value supplied” and allows the applicable
+merge rule to inherit metadata. Set `documentation: ""` or `examples: []` to explicitly
+clear inherited content **when that layer has metadata precedence**. For example, a child using
+`append` cannot clear non-null base metadata just by supplying an empty value; `append` prefers
+the base metadata. Step-operation merges prefer explicitly supplied child metadata. These empty
+values are retained by serialization and effective configuration materialization. Examples are display-only invocation strings; they are not validated or executed. Most configured commands that share a CLI root name must use
+`rx run <command>`; `rx restore` continues to verify policy sources against the lockfile.
+`rx version` is the compatibility exception: it runs a configured or inherited `version`
+command when one exists, otherwise it prints the Rexo tool version. `rx run version`
+remains available to invoke the configured command explicitly.
+
+Use `rx explain <command>` before execution, `rx list` for summaries, `rx graph <command>`
+for step topology and `rx ui` for interactive browsing. Inspection renders documentation as
+static text; it does not run examples or resolve their templates. Configuration loading may
+still resolve policy sources and validate the effective configuration. Do not put credentials
+or sensitive values in descriptions, examples or literal step bodies.
+
+For a complete, runnable YAML example, see [Getting started](../getting-started.md#write-a-self-documenting-command).
+For invocation precedence and reserved names, see [CLI reference](../cli.md#command-resolution).
 
 ### Hidden commands (`hidden`)
 
@@ -249,8 +301,9 @@ Precedence rules (highest to lowest):
 1. `merge.steps`
 2. `stepOps` (legacy)
 3. `merge.mode`
-4. `runtime.commands.defaultMergeMode` when configured on the merged repo config
-5. default behavior (no explicit merge): child replaces base
+4. implicit policy self-reference continuation, when applicable
+5. `runtime.commands.defaultMergeMode` when configured on the merged repo config
+6. default behavior: ordinary repository inheritance replaces the base; implicit policy composition can instead keep the base
 
 If both `merge.steps` and legacy `stepOps` are provided, `merge.steps` is used.
 

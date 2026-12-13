@@ -6,17 +6,26 @@
   "commands": {
     "plan": {
       "description": "Validate and show what would be built/pushed.",
+      "documentation": "Validates the repository configuration, resolves its version, and previews configured artifact builds and pushes. Use --push to include a push preview; this command does not publish artifacts.",
+      "examples": [
+        "rx plan",
+        "rx plan --push",
+        "rx plan --artifact-group packages"
+      ],
       "options": {
         "push": {
           "type": "bool",
-          "default": false
+          "default": false,
+          "description": "Include push operations in the plan without publishing."
         },
         "artifact-group": {
-          "type": "string"
+          "type": "string",
+          "description": "Limit artifact operations to this lifecycle group."
         },
         "all-artifact-groups": {
           "type": "bool",
-          "default": false
+          "default": false,
+          "description": "Include every artifact lifecycle group."
         }
       },
       "steps": [
@@ -39,6 +48,10 @@
     },
     "validate": {
       "description": "Validate repository configuration.",
+      "documentation": "Checks the loaded repository configuration against the Rexo schema. Run this before build or release work when changing configuration.",
+      "examples": [
+        "rx validate"
+      ],
       "options": {},
       "steps": [
         {
@@ -49,6 +62,10 @@
     },
     "version": {
       "description": "Resolve repository version.",
+      "documentation": "Resolves the configured version using the selected version provider without building or publishing artifacts.",
+      "examples": [
+        "rx version"
+      ],
       "options": {},
       "steps": [
         {
@@ -59,6 +76,10 @@
     },
     "test": {
       "description": "Run configured tests.",
+      "documentation": "Runs the repository's configured test command. Toolchain policies can provide the test implementation.",
+      "examples": [
+        "rx test"
+      ],
       "options": {},
       "steps": [
         {
@@ -70,6 +91,10 @@
     },
     "analyze": {
       "description": "Run configured analysis.",
+      "documentation": "Runs configured static analysis and report generation. Toolchain-specific analysis checks may be opt-in through policy variables.",
+      "examples": [
+        "rx analyze"
+      ],
       "options": {},
       "steps": [
         {
@@ -81,6 +106,10 @@
     },
     "verify": {
       "description": "Validate, test, and analyze the repository.",
+      "documentation": "Runs configuration validation and the available pre-verify, verification, test, analysis, security, and post-verify commands in order.",
+      "examples": [
+        "rx verify"
+      ],
       "options": {},
       "steps": [
         {
@@ -122,13 +151,21 @@
     },
     "build": {
       "description": "Build and tag configured artifacts locally.",
+      "documentation": "Validates configuration, resolves the version, runs configured build hooks, builds artifacts, and tags them locally. Select one artifact group or all groups when needed.",
+      "examples": [
+        "rx build",
+        "rx build --artifact-group packages",
+        "rx build --all-artifact-groups"
+      ],
       "options": {
         "artifact-group": {
-          "type": "string"
+          "type": "string",
+          "description": "Limit artifact operations to this lifecycle group."
         },
         "all-artifact-groups": {
           "type": "bool",
-          "default": false
+          "default": false,
+          "description": "Include every artifact lifecycle group."
         }
       },
       "steps": [
@@ -168,13 +205,20 @@
     },
     "tag": {
       "description": "Tag configured artifacts.",
+      "documentation": "Resolves the repository version and applies its configured tags to built artifacts. This does not publish them.",
+      "examples": [
+        "rx tag",
+        "rx tag --artifact-group packages"
+      ],
       "options": {
         "artifact-group": {
-          "type": "string"
+          "type": "string",
+          "description": "Limit artifact operations to this lifecycle group."
         },
         "all-artifact-groups": {
           "type": "bool",
-          "default": false
+          "default": false,
+          "description": "Include every artifact lifecycle group."
         }
       },
       "steps": [
@@ -190,17 +234,25 @@
     },
     "push": {
       "description": "Push configured artifacts when explicitly confirmed.",
+      "documentation": "Publishes configured artifacts only when --confirm is supplied and the active push policy permits it. Use --artifact-group or --all-artifact-groups to scope the operation.",
+      "examples": [
+        "rx push --confirm",
+        "rx push --confirm --artifact-group packages"
+      ],
       "options": {
         "confirm": {
           "type": "bool",
-          "default": false
+          "default": false,
+          "description": "Explicitly confirm publishing configured artifacts."
         },
         "artifact-group": {
-          "type": "string"
+          "type": "string",
+          "description": "Limit artifact operations to this lifecycle group."
         },
         "all-artifact-groups": {
           "type": "bool",
-          "default": false
+          "default": false,
+          "description": "Include every artifact lifecycle group."
         }
       },
       "steps": [
@@ -215,17 +267,26 @@
     },
     "release": {
       "description": "Verify, build, and optionally push configured artifacts.",
+      "documentation": "Runs repository verification, resolves the version, builds and tags configured artifacts, and publishes only when the push option is explicitly enabled and policy allows it.",
+      "examples": [
+        "rx release",
+        "rx release --push",
+        "rx release --push --artifact-group packages"
+      ],
       "options": {
         "push": {
           "type": "bool",
-          "default": false
+          "default": false,
+          "description": "Publish artifacts after verification and build; disabled by default."
         },
         "artifact-group": {
-          "type": "string"
+          "type": "string",
+          "description": "Limit artifact operations to this lifecycle group."
         },
         "all-artifact-groups": {
           "type": "bool",
-          "default": false
+          "default": false,
+          "description": "Include every artifact lifecycle group."
         }
       },
       "steps": [
@@ -273,6 +334,10 @@
     },
     "clean": {
       "description": "Remove generated Rexo output.",
+      "documentation": "Removes generated files under the configured Rexo output root. It does not remove source files.",
+      "examples": [
+        "rx clean"
+      ],
       "options": {},
       "steps": [
         {

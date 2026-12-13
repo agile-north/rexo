@@ -12,6 +12,8 @@ Each key is a command name (spaces allowed for multi-word commands).
 "commands": {
   "build": {
     "description": "Build the project",
+    "documentation": "Builds the configured solution using the selected configuration.",
+    "examples": ["rx build", "rx build --configuration Debug"],
     "echo": "summary",            // optional: none | summary | full
     "hidden": false,              // optional: omit from default discovery when true
     "requiresEnvironment": true,  // optional: require a selected execution environment
@@ -19,7 +21,11 @@ Each key is a command name (spaces allowed for multi-word commands).
     "requiredSecrets": ["apiKey"], // optional: preflight logical secrets before any step
     "before": "gh",                // optional hook: string command alias
     "options": {
-      "configuration": { "type": "string", "default": "Release" }
+      "configuration": {
+        "type": "string",
+        "default": "Release",
+        "description": "Build configuration to use"
+      }
     },
     "args": {
       "target": { "required": false, "description": "Build target" }
@@ -32,6 +38,16 @@ Each key is a command name (spaces allowed for multi-word commands).
   }
 }
 ```
+
+`description` remains the concise summary used by `rx list`. Optional `documentation`
+and `examples` provide extended, static guidance for `rx explain`; documentation is
+displayed as-authored and is not template-rendered. Option `description` explains the
+option's purpose. `rx explain <command>` generates usage syntax from the declared
+arguments and options and includes their descriptions, types, defaults, allowed values,
+examples, and the existing step details. Explaining an alias shows its resolved
+command's documentation. Use `rx explain <command> --json` for the same information
+as structured JSON. Omitting these fields preserves the concise, backward-compatible
+inspection output.
 
 ### Hidden commands (`hidden`)
 

@@ -8,6 +8,11 @@ using Rexo.Policies;
 [Collection("EnvironmentVariableSensitive")]
 public sealed class RepoConfigurationLoaderTests
 {
+    private static readonly JsonSerializerOptions CamelCaseJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
     [Fact]
     public async Task LoadAsyncParsesMinimalConfig()
     {
@@ -39,7 +44,14 @@ public sealed class RepoConfigurationLoaderTests
           "commands": {
             "release": {
               "description": "Release",
-              "options": {},
+              "documentation": "Builds and publishes the release.",
+              "examples": ["rx release --push"],
+              "options": {
+                "push": {
+                  "type": "bool",
+                  "description": "Publish artifacts."
+                }
+              },
               "steps": []
             }
           },
@@ -52,7 +64,17 @@ public sealed class RepoConfigurationLoaderTests
             var config = await RepoConfigurationLoader.LoadAsync(path, CancellationToken.None);
 
             Assert.Equal("sample", config.Name);
-      Assert.True(config.Commands!.ContainsKey("release"));
+            var command = config.Commands!["release"];
+            Assert.Equal("Builds and publishes the release.", command.Documentation);
+            Assert.Equal(["rx release --push"], command.Examples!);
+            Assert.Equal("Publish artifacts.", command.Options["push"].Description);
+
+            using var serialized = JsonDocument.Parse(JsonSerializer.Serialize(
+                config,
+                CamelCaseJsonOptions));
+            var serializedCommand = serialized.RootElement.GetProperty("commands").GetProperty("release");
+            Assert.Equal(command.Documentation, serializedCommand.GetProperty("documentation").GetString());
+            Assert.Equal("Publish artifacts.", serializedCommand.GetProperty("options").GetProperty("push").GetProperty("description").GetString());
     }
     finally
     {
@@ -77,7 +99,14 @@ public sealed class RepoConfigurationLoaderTests
           "commands": {
             "build": {
               "description": "Build",
-              "options": {},
+              "documentation": "Builds using the configured solution.",
+              "examples": ["rx build"],
+              "options": {
+                "configuration": {
+                  "type": "string",
+                  "description": "Select the build configuration."
+                }
+              },
               "steps": [
                 { "run": "echo hello" }
               ]
@@ -92,7 +121,9 @@ public sealed class RepoConfigurationLoaderTests
       var config = await RepoConfigurationLoader.LoadAsync(configPath, CancellationToken.None);
 
       Assert.Equal("sample", config.Name);
-      Assert.True(config.Commands!.ContainsKey("build"));
+      Assert.Equal("Builds using the configured solution.", config.Commands!["build"].Documentation);
+      Assert.Equal(["rx build"], config.Commands["build"].Examples!);
+      Assert.Equal("Select the build configuration.", config.Commands["build"].Options["configuration"].Description);
     }
     finally
     {
@@ -945,6 +976,85 @@ public sealed class RepoConfigurationLoaderTests
   }
 
   [Fact]
+  public async Task LoadAsyncPreservesCommandDocumentationPrecedenceWhenAppendingLayers()
+  {
+    var dir = Path.Join(Path.GetTempPath(), $"rexo-command-doc-merge-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(dir);
+    await File.WriteAllTextAsync(Path.Join(dir, "rexo.schema.json"), """
+        {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "required": ["$schema", "schemaVersion", "name"],
+          "properties": {
+            "$schema": { "type": "string" },
+            "schemaVersion": { "type": "string" },
+            "name": { "type": "string" },
+            "commands": { "type": "object" },
+            "aliases": { "type": "object" },
+            "extends": { "type": "array" }
+          }
+        }
+        """);
+    await File.WriteAllTextAsync(Path.Join(dir, "base.json"), """
+        {
+          "$schema": "rexo.schema.json",
+          "schemaVersion": "1.0",
+          "name": "base",
+          "commands": {
+            "backup": {
+              "description": "Base summary",
+              "documentation": "Base documentation.",
+              "examples": ["rx backup --compress"],
+              "options": {
+                "compress": { "type": "bool", "description": "Base option description." }
+              },
+              "steps": [{ "run": "echo base" }]
+            }
+          },
+          "aliases": {}
+        }
+        """);
+    var childPath = Path.Join(dir, "child.json");
+    await File.WriteAllTextAsync(childPath, """
+        {
+          "$schema": "rexo.schema.json",
+          "schemaVersion": "1.0",
+          "name": "child",
+          "extends": ["./base.json"],
+          "commands": {
+            "backup": {
+              "merge": "append",
+              "description": "Child summary",
+              "documentation": "Child documentation.",
+              "examples": ["rx backup"],
+              "options": {
+                "compress": { "type": "bool", "description": "Child option description." }
+              },
+              "steps": [{ "run": "echo child" }]
+            }
+          },
+          "aliases": {}
+        }
+        """);
+
+    try
+    {
+      var config = await RepoConfigurationLoader.LoadAsync(childPath, CancellationToken.None);
+      var command = config.Commands!["backup"];
+
+      Assert.Equal("Base summary", command.Description);
+      Assert.Equal("Base documentation.", command.Documentation);
+      Assert.Equal(["rx backup --compress"], command.Examples!);
+      Assert.Equal("Child option description.", command.Options["compress"].Description);
+      Assert.Equal(2, command.Steps.Count);
+    }
+    finally
+    {
+      Directory.Delete(dir, true);
+    }
+  }
+
+  [Fact]
   public async Task LoadAsyncEmbeddedExtendsMergesStandardCommands()
   {
     var dir = Path.Join(Path.GetTempPath(), $"rexo-embedded-{Guid.NewGuid():N}");
@@ -981,6 +1091,7 @@ public sealed class RepoConfigurationLoaderTests
       Assert.NotNull(config.Commands);
       Assert.True(config.Commands!.ContainsKey("plan"), "Should inherit 'plan' from embedded:standard");
       Assert.True(config.Commands!.ContainsKey("release"), "Should inherit 'release' from embedded:standard");
+      Assert.Contains("Validates the repository configuration", config.Commands["plan"].Documentation, StringComparison.Ordinal);
     }
     finally
     {

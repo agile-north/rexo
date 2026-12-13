@@ -1589,6 +1589,14 @@ public sealed class CliSmokeTests
             // The test command from standard shows its description and steps
             Assert.Contains("test", output, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("Run configured tests", output, StringComparison.OrdinalIgnoreCase);
+            using var explainJson = JsonDocument.Parse(output);
+            var explainOutputs = explainJson.RootElement.GetProperty("Outputs");
+            Assert.Equal("rx test", explainOutputs.GetProperty("usage").GetString());
+            Assert.Contains(
+                "Runs the repository's configured test command.",
+                explainOutputs.GetProperty("documentation").GetString(),
+                StringComparison.Ordinal);
+            Assert.Equal("rx test", explainOutputs.GetProperty("examples")[0].GetString());
         }
         finally
         {

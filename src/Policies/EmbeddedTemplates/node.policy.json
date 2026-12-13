@@ -50,6 +50,10 @@
   "commands": {
     "restore": {
       "description": "Install Node.js dependencies using the lockfile (npm ci / pnpm|yarn|bun install --frozen-lockfile).",
+      "documentation": "Installs Node.js dependencies using the selected package manager and its frozen lockfile mode. Set vars.node.restore.command to provide a custom install command.",
+      "examples": [
+        "rx restore"
+      ],
       "container": "{{vars.node.container}}",
       "steps": [
         {
@@ -81,6 +85,10 @@
     },
     "build": {
       "description": "Build Node.js project.",
+      "documentation": "Runs the configured build script using vars.node.packageManager. The script defaults to build and can be changed through vars.node.build.script.",
+      "examples": [
+        "rx build"
+      ],
       "container": "{{vars.node.container}}",
       "steps": [
         {
@@ -91,6 +99,10 @@
     },
     "test": {
       "description": "Run Node.js tests.",
+      "documentation": "Runs the configured test script using vars.node.packageManager. The script defaults to test and can be changed through vars.node.test.script.",
+      "examples": [
+        "rx test"
+      ],
       "container": "{{vars.node.container}}",
       "steps": [
         {
@@ -110,6 +122,10 @@
     },
     "analyze": {
       "description": "Lint Node.js source files (lint on by default; format check and SARIF are opt-in).",
+      "documentation": "Runs the configured lint script by default. Format checks, SARIF reports, and dependency audits can be enabled through vars.node settings.",
+      "examples": [
+        "rx analyze"
+      ],
       "container": "{{vars.node.container}}",
       "steps": [
         {
@@ -141,6 +157,10 @@
     },
     "format": {
       "description": "Auto-format Node.js source files.",
+      "documentation": "Runs the configured format script using vars.node.packageManager. The script defaults to format and can be changed through vars.node.format.script.",
+      "examples": [
+        "rx format"
+      ],
       "container": "{{vars.node.container}}",
       "steps": [
         {
@@ -151,6 +171,10 @@
     },
     "security": {
       "description": "Audit Node.js dependencies for known vulnerabilities (opt-in: vars.node.audit.enabled=true).",
+      "documentation": "Checks dependencies for known vulnerabilities using the selected package manager. Auditing is inactive unless vars.node.audit.enabled is true.",
+      "examples": [
+        "rx security"
+      ],
       "container": "{{vars.node.container}}",
       "steps": [
         {

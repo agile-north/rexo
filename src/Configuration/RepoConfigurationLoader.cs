@@ -931,6 +931,8 @@ public sealed partial class RepoConfigurationLoader
             Options: MergeDictionaries(baseCmd.Options, childCmd.Options) ?? [],
             Steps: PushDownCommandDefaults([.. baseCmd.Steps ?? []], baseCmd))
         {
+            Documentation = childCmd.Documentation ?? baseCmd.Documentation,
+            Examples = childCmd.Examples ?? baseCmd.Examples,
             Echo = childCmd.Echo ?? baseCmd.Echo,
             Hidden = childCmd.Hidden ?? baseCmd.Hidden,
             Args = MergeDictionaries(baseCmd.Args, childCmd.Args),
@@ -1208,6 +1210,12 @@ public sealed partial class RepoConfigurationLoader
             Options: MergeDictionaries(primary.Options, secondary.Options) ?? [],
             Steps: steps)
         {
+            Documentation = preferFirstMetadata
+                ? primary.Documentation ?? secondary.Documentation
+                : secondary.Documentation ?? primary.Documentation,
+            Examples = preferFirstMetadata
+                ? primary.Examples ?? secondary.Examples
+                : secondary.Examples ?? primary.Examples,
             Echo = preferFirstMetadata ? primary.Echo ?? secondary.Echo : secondary.Echo ?? primary.Echo,
             Hidden = preferFirstMetadata ? primary.Hidden ?? secondary.Hidden : secondary.Hidden ?? primary.Hidden,
             Args = MergeDictionaries(primary.Args, secondary.Args),

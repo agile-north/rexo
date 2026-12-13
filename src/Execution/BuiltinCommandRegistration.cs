@@ -1038,13 +1038,11 @@ public static class BuiltinCommandRegistration
 
     private static CommandResult RunExplain(CommandInvocation invocation, RepoConfig? config)
     {
-        // The command name is passed as the first arg
         if (!invocation.Args.TryGetValue("command", out var commandName) || string.IsNullOrEmpty(commandName))
         {
-            return CommandResult.Fail("explain", 1, "Usage: repo explain <command>");
+            return CommandResult.Fail("explain", 1, "Usage: rx explain <command>");
         }
 
-        // Check built-ins (including sub-commands)
         var builtins = new[] { "version", "list", "explain", "doctor", "check", "graph", "completion", "secrets", "secrets doctor", "secrets preflight", "capabilities", "init", "new", "run", "help", "ui",
             "config", "config resolved", "config sources", "config materialize",
             "explain version", "policies", "policies list", "policies show" };
@@ -1053,198 +1051,230 @@ public static class BuiltinCommandRegistration
             return CommandResult.Ok("explain", $"Built-in command: {commandName}\n  This is a built-in command that is always available.");
         }
 
-        // Check aliases — resolve to target command and show its details
-        if (config?.Aliases?.TryGetValue(commandName, out var aliasTarget) == true && aliasTarget is not null)
+        var aliasChain = new List<string>();
+        var resolvedName = commandName;
+        var visitedAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (config?.Aliases?.TryGetValue(resolvedName, out var targetName) == true &&
+               targetName is not null &&
+               visitedAliases.Add(resolvedName))
         {
-            var aliasLines = new List<string> { $"Alias: {commandName}  →  {aliasTarget}" };
-            if (config.Commands?.TryGetValue(aliasTarget, out var aliasCmd) == true && aliasCmd is not null)
-            {
-                aliasLines.Add($"Command: {aliasTarget} (via alias)");
-                if (!string.IsNullOrEmpty(aliasCmd.Description))
-                    aliasLines.Add($"  Description: {aliasCmd.Description}");
-                if (aliasCmd.Args is { Count: > 0 })
-                {
-                    aliasLines.Add("  Arguments:");
-                    foreach (var (argName, argCfg) in aliasCmd.Args)
-                    {
-                        var req = argCfg.Required ? "required" : "optional";
-                        aliasLines.Add($"    {argName} ({req}): {argCfg.Description ?? string.Empty}");
-                    }
-                }
-                if (aliasCmd.Options.Count > 0)
-                {
-                    aliasLines.Add("  Options:");
-                    foreach (var (optName, optCfg) in aliasCmd.Options)
-                    {
-                        var def = optCfg.Default is not null
-                            ? $" [default: {FormatOptionDefault(optCfg.Default.Value)}]"
-                            : string.Empty;
-                        aliasLines.Add($"    --{optName} ({optCfg.Type}){def}");
-                    }
-                }
-                if (aliasCmd.Steps.Count > 0)
-                {
-                    aliasLines.Add($"  Steps ({aliasCmd.Steps.Count} total):");
-                    var aliasStepIndex = 0;
-                    foreach (var step in aliasCmd.Steps)
-                    {
-                        aliasStepIndex++;
-                        var stepType = step switch
-                        {
-                            { Run: not null } => "run",
-                            { Uses: not null } => "uses",
-                            { Command: not null } => "command",
-                            _ => "unknown",
-                        };
-                        var stepBody = step switch
-                        {
-                            { Run: not null } => step.Run,
-                            { Uses: not null } => step.Uses,
-                            { Command: not null } => step.Command,
-                            _ => string.Empty,
-                        };
-                        var id = step.Id is not null ? $"[{step.Id}] " : $"[step-{aliasStepIndex}] ";
-                        aliasLines.Add($"    {id}{stepType}: {stepBody}");
-                        if (step.When is not null)
-                            aliasLines.Add($"        when: {step.When}");
-                        if (step.WhenExists == true)
-                            aliasLines.Add($"        whenExists: true");
-                    }
-                }
-            }
-            return CommandResult.Ok("explain", string.Join("\n", aliasLines));
+            aliasChain.Add($"{resolvedName} -> {targetName}");
+            resolvedName = targetName;
         }
 
-        // Check config commands
-        if (config?.Commands?.TryGetValue(commandName, out var cmd) == true && cmd is not null)
+        if (config?.Commands?.TryGetValue(resolvedName, out var cmd) == true && cmd is not null)
         {
-            var lines = new List<string>();
-            lines.Add($"Command: {commandName}");
-            if (!string.IsNullOrEmpty(cmd.Description))
-                lines.Add($"  Description: {cmd.Description}");
+            return BuildCommandExplainResult(commandName, resolvedName, aliasChain, cmd, config);
+        }
 
-            // Show extends chain so user understands which layers contributed
-            if (config.Extends is { Count: > 0 })
-            {
-                lines.Add($"  Layers (extends): {string.Join(", ", config.Extends)}");
-            }
-
-            if (!string.IsNullOrEmpty(cmd.Merge))
-                lines.Add($"  Layer merge: {cmd.Merge}");
-
-            if (cmd.MaxParallel.HasValue)
-                lines.Add($"  Max parallel steps: {cmd.MaxParallel.Value}");
-
-            if (cmd.Args is { Count: > 0 })
-            {
-                lines.Add("  Arguments:");
-                foreach (var (argName, argCfg) in cmd.Args)
-                {
-                    var req = argCfg.Required ? "required" : "optional";
-                    lines.Add($"    {argName} ({req}): {argCfg.Description ?? string.Empty}");
-                }
-            }
-
-            if (cmd.Options.Count > 0)
-            {
-                lines.Add("  Options:");
-                foreach (var (optName, optCfg) in cmd.Options)
-                {
-                    var def = optCfg.Default is not null
-                        ? $" [default: {FormatOptionDefault(optCfg.Default.Value)}]"
-                        : string.Empty;
-                    var allowed = optCfg.Allowed is { Length: > 0 }
-                        ? $" [allowed: {string.Join(", ", optCfg.Allowed)}]"
-                        : string.Empty;
-                    lines.Add($"    --{optName} ({optCfg.Type}){def}{allowed}");
-                }
-            }
-
-            if (cmd.Steps.Count > 0)
-            {
-                lines.Add($"  Steps ({cmd.Steps.Count} total):");
-                var stepIndex = 0;
-                foreach (var step in cmd.Steps)
-                {
-                    stepIndex++;
-                    var stepType = step switch
-                    {
-                        { Run: not null } => "run",
-                        { Uses: not null } => "uses",
-                        { Command: not null } => "command",
-                        _ => "unknown",
-                    };
-                    var stepBody = step switch
-                    {
-                        { Run: not null } => step.Run,
-                        { Uses: not null } => step.Uses,
-                        { Command: not null } => step.Command,
-                        _ => string.Empty,
-                    };
-                    var id = step.Id is not null ? $"[{step.Id}] " : $"[step-{stepIndex}] ";
-                    var desc = step.Description is not null ? $" — {step.Description}" : string.Empty;
-                    lines.Add($"    {id}{stepType}: {stepBody}{desc}");
-
-                    if (step.When is not null)
-                        lines.Add($"        when: {step.When}");
-                    if (step.WhenExists == true)
-                    {
-                        var isSelfRef = string.Equals(step.Command, commandName, StringComparison.OrdinalIgnoreCase);
-                        var whenExistsNote = isSelfRef
-                            ? "        whenExists: true  [layer continuation — skips when no inner layer contributes steps]"
-                            : $"        whenExists: true  [calls '{step.Command}' if it exists]";
-                        lines.Add(whenExistsNote);
-                    }
-                    if (step.Parallel == true)
-                        lines.Add($"        parallel: true");
-                    if (step.DependsOn is { Length: > 0 })
-                        lines.Add($"        dependsOn: {string.Join(", ", step.DependsOn)}");
-                    if (step.ContinueOnError == true)
-                        lines.Add($"        continueOnError: true");
-                    if (step.AlwaysRun == true)
-                        lines.Add($"        alwaysRun: true");
-                    if (step.OutputPattern is not null)
-                        lines.Add($"        outputPattern: {step.OutputPattern}");
-                    if (step.OutputFile is not null)
-                        lines.Add($"        outputFile: {step.OutputFile}");
-                }
-            }
-
-            // Push eligibility information
-            if (config.Runtime?.Push is not null)
-            {
-                lines.Add("  Push rules:");
-                var push = config.Runtime.Push;
-                if (push.Enabled is not null)
-                {
-                    lines.Add($"    enabled: {push.Enabled.Value.ToString().ToLowerInvariant()}");
-                }
-                if (push.NoPushInPullRequest is not null)
-                {
-                    lines.Add($"    noPushInPullRequest: {push.NoPushInPullRequest.Value.ToString().ToLowerInvariant()}");
-                }
-                if (push.RequireCleanWorkingTree is not null)
-                {
-                    lines.Add($"    requireCleanWorkingTree: {push.RequireCleanWorkingTree.Value.ToString().ToLowerInvariant()}");
-                }
-                if (push.Branches is { Length: > 0 })
-                {
-                    lines.Add($"    branches: [{string.Join(", ", push.Branches)}]");
-                }
-            }
-
-            // Version provider info
-            if (config.Versioning is not null)
-            {
-                lines.Add($"  Version provider: {config.Versioning.Provider}");
-                if (config.Versioning.Fallback is not null)
-                    lines.Add($"    Fallback: {config.Versioning.Fallback}");
-            }
-
-            return CommandResult.Ok("explain", string.Join("\n", lines));
+        if (aliasChain.Count > 0)
+        {
+            return CommandResult.Ok(
+                "explain",
+                string.Join("\n", aliasChain.Select((alias, index) =>
+                    index == 0 ? $"Alias: {alias.Replace(" -> ", "  → ", StringComparison.Ordinal)}" : $"  Alias: {alias}")));
         }
 
         return CommandResult.Fail("explain", 8, $"Command '{commandName}' not found.");
+    }
+
+    private static CommandResult BuildCommandExplainResult(
+        string requestedName,
+        string resolvedName,
+        IReadOnlyList<string> aliasChain,
+        RepoCommandConfig command,
+        RepoConfig config)
+    {
+        var lines = new List<string>();
+        lines.AddRange(aliasChain.Select((alias, index) =>
+            index == 0 ? $"Alias: {alias.Replace(" -> ", "  → ", StringComparison.Ordinal)}" : $"  Alias: {alias}"));
+        lines.Add(aliasChain.Count > 0
+            ? $"Command: {resolvedName} (via alias)"
+            : $"Command: {resolvedName}");
+
+        if (!string.IsNullOrEmpty(command.Description))
+        {
+            lines.Add($"  Description: {command.Description}");
+        }
+
+        lines.Add($"  Usage: {BuildCommandUsage(requestedName, command)}");
+
+        if (!string.IsNullOrWhiteSpace(command.Documentation))
+        {
+            lines.Add("  Documentation:");
+            lines.AddRange(command.Documentation
+                .Replace("\r\n", "\n", StringComparison.Ordinal)
+                .Split('\n')
+                .Select(line => $"    {line}"));
+        }
+
+        if (command.Examples is { Length: > 0 })
+        {
+            lines.Add("  Examples:");
+            lines.AddRange(command.Examples.Select(example => $"    {example}"));
+        }
+
+        if (config.Extends is { Count: > 0 })
+        {
+            lines.Add($"  Layers (extends): {string.Join(", ", config.Extends)}");
+        }
+
+        if (!string.IsNullOrEmpty(command.Merge))
+        {
+            lines.Add($"  Layer merge: {command.Merge}");
+        }
+
+        if (command.MaxParallel.HasValue)
+        {
+            lines.Add($"  Max parallel steps: {command.MaxParallel.Value}");
+        }
+
+        if (command.Args is { Count: > 0 })
+        {
+            lines.Add("  Arguments:");
+            foreach (var (argName, argConfig) in command.Args)
+            {
+                var required = argConfig.Required ? "required" : "optional";
+                lines.Add($"    {argName} ({required}): {argConfig.Description ?? string.Empty}");
+            }
+        }
+
+        if (command.Options.Count > 0)
+        {
+            lines.Add("  Options:");
+            foreach (var (optionName, optionConfig) in command.Options)
+            {
+                var defaultValue = optionConfig.Default is not null
+                    ? $" [default: {FormatOptionDefault(optionConfig.Default.Value)}]"
+                    : string.Empty;
+                var allowed = optionConfig.Allowed is { Length: > 0 }
+                    ? $" [allowed: {string.Join(", ", optionConfig.Allowed)}]"
+                    : string.Empty;
+                var description = string.IsNullOrWhiteSpace(optionConfig.Description)
+                    ? string.Empty
+                    : $": {optionConfig.Description}";
+                lines.Add($"    --{optionName} ({optionConfig.Type}){defaultValue}{allowed}{description}");
+            }
+        }
+
+        if (command.Steps.Count > 0)
+        {
+            lines.Add($"  Steps ({command.Steps.Count} total):");
+            var stepIndex = 0;
+            foreach (var step in command.Steps)
+            {
+                stepIndex++;
+                var stepType = step switch
+                {
+                    { Run: not null } => "run",
+                    { Uses: not null } => "uses",
+                    { Command: not null } => "command",
+                    _ => "unknown",
+                };
+                var stepBody = step.Run ?? step.Uses ?? step.Command ?? string.Empty;
+                var id = step.Id is not null ? $"[{step.Id}] " : $"[step-{stepIndex}] ";
+                var description = step.Description is not null ? $" — {step.Description}" : string.Empty;
+                lines.Add($"    {id}{stepType}: {stepBody}{description}");
+
+                if (step.When is not null)
+                {
+                    lines.Add($"        when: {step.When}");
+                }
+
+                if (step.WhenExists == true)
+                {
+                    var selfReference = string.Equals(step.Command, resolvedName, StringComparison.OrdinalIgnoreCase);
+                    var note = selfReference
+                        ? "        whenExists: true  [layer continuation — skips when no inner layer contributes steps]"
+                        : $"        whenExists: true  [calls '{step.Command}' if it exists]";
+                    lines.Add(note);
+                }
+
+                if (step.Parallel == true) lines.Add("        parallel: true");
+                if (step.DependsOn is { Length: > 0 }) lines.Add($"        dependsOn: {string.Join(", ", step.DependsOn)}");
+                if (step.ContinueOnError == true) lines.Add("        continueOnError: true");
+                if (step.AlwaysRun == true) lines.Add("        alwaysRun: true");
+                if (step.OutputPattern is not null) lines.Add($"        outputPattern: {step.OutputPattern}");
+                if (step.OutputFile is not null) lines.Add($"        outputFile: {step.OutputFile}");
+            }
+        }
+
+        if (config.Runtime?.Push is { } push)
+        {
+            lines.Add("  Push rules:");
+            if (push.Enabled is not null) lines.Add($"    enabled: {push.Enabled.Value.ToString().ToLowerInvariant()}");
+            if (push.NoPushInPullRequest is not null) lines.Add($"    noPushInPullRequest: {push.NoPushInPullRequest.Value.ToString().ToLowerInvariant()}");
+            if (push.RequireCleanWorkingTree is not null) lines.Add($"    requireCleanWorkingTree: {push.RequireCleanWorkingTree.Value.ToString().ToLowerInvariant()}");
+            if (push.Branches is { Length: > 0 }) lines.Add($"    branches: [{string.Join(", ", push.Branches)}]");
+        }
+
+        if (config.Versioning is { } versioning)
+        {
+            lines.Add($"  Version provider: {versioning.Provider}");
+            if (versioning.Fallback is not null) lines.Add($"    Fallback: {versioning.Fallback}");
+        }
+
+        var structuredSteps = command.Steps.Select((step, index) => new
+        {
+            id = step.Id ?? $"step-{index + 1}",
+            type = step.Run is not null ? "run" : step.Uses is not null ? "uses" : step.Command is not null ? "command" : "unknown",
+            body = step.Run ?? step.Uses ?? step.Command,
+            description = step.Description,
+            when = step.When,
+            whenExists = step.WhenExists,
+        }).ToArray();
+        var outputs = new Dictionary<string, object?>
+        {
+            ["command"] = resolvedName,
+            ["requestedCommand"] = requestedName,
+            ["aliases"] = aliasChain,
+            ["description"] = command.Description,
+            ["documentation"] = command.Documentation,
+            ["usage"] = BuildCommandUsage(requestedName, command),
+            ["arguments"] = command.Args?.Select(entry => new
+            {
+                name = entry.Key,
+                required = entry.Value.Required,
+                description = entry.Value.Description,
+            }).ToArray() ?? [],
+            ["options"] = command.Options.Select(entry => new
+            {
+                name = entry.Key,
+                type = entry.Value.Type,
+                description = entry.Value.Description,
+                @default = entry.Value.Default,
+                allowed = entry.Value.Allowed,
+            }).ToArray(),
+            ["examples"] = command.Examples ?? [],
+            ["steps"] = structuredSteps,
+        };
+
+        return new CommandResult("explain", true, 0, string.Join("\n", lines), outputs);
+    }
+
+    private static string BuildCommandUsage(string commandName, RepoCommandConfig command)
+    {
+        var usage = new System.Text.StringBuilder($"rx {commandName}");
+        if (command.Args is { Count: > 0 })
+        {
+            foreach (var (argumentName, argument) in command.Args)
+            {
+                _ = usage.Append(argument.Required
+                    ? $" <{argumentName}>"
+                    : $" [<{argumentName}>]");
+            }
+        }
+
+        foreach (var (optionName, option) in command.Options)
+        {
+            var optionUsage = option.Type.Equals("bool", StringComparison.OrdinalIgnoreCase) ||
+                              option.Type.Equals("boolean", StringComparison.OrdinalIgnoreCase)
+                ? $" [--{optionName}]"
+                : $" [--{optionName} <value>]";
+            _ = usage.Append(optionUsage);
+        }
+
+        return usage.ToString();
     }
 
     private static async Task<CommandResult> RunSecretsDoctorAsync(

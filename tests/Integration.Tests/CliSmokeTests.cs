@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Rexo.Cli;
 using Rexo.Configuration;
+using Rexo.Execution;
 using Rexo.Templating;
 using Spectre.Console;
 
@@ -37,10 +38,38 @@ public sealed class CliSmokeTests
     }
 
     [Fact]
-    public async Task VersionCommandReturnsSuccess()
+    public async Task VersionCommandWithoutConfiguredCommandDisplaysToolVersion()
     {
-        var exitCode = await Program.ExecuteAsync(["version"], CancellationToken.None);
-        Assert.Equal(0, exitCode);
+        var tempDir = Path.Join(Path.GetTempPath(), $"rexo-tool-version-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var originalDirectory = Environment.CurrentDirectory;
+
+        try
+        {
+            await File.WriteAllTextAsync(Path.Join(tempDir, "rexo.json"), """
+                {
+                  "$schema": "https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json",
+                  "schemaVersion": "1.0",
+                  "name": "sample",
+                  "versioning": { "provider": "fixed", "fallback": "9.8.7" }
+                }
+                """);
+            Environment.CurrentDirectory = tempDir;
+
+            using var result = await ExecuteJsonAsync(["version"]);
+
+            Assert.Equal(BuiltinCommandRegistration.GetVersionResult().Message,
+                result.RootElement.GetProperty("Message").GetString());
+            Assert.DoesNotContain("9.8.7", result.RootElement.GetProperty("Message").GetString() ?? string.Empty, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.CurrentDirectory = originalDirectory;
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, true);
+            }
+        }
     }
 
     [Fact]
@@ -1738,7 +1767,7 @@ public sealed class CliSmokeTests
             using var restoreExplain = await ExecuteJsonAsync(["explain", "restore"]);
 
             var versionOutputs = versionExplain.RootElement.GetProperty("Outputs");
-            Assert.Equal("rx run version <label>", versionOutputs.GetProperty("usage").GetString());
+            Assert.Equal("rx version <label>", versionOutputs.GetProperty("usage").GetString());
             Assert.Equal("Configured version task.", versionOutputs.GetProperty("documentation").GetString());
             var restoreOutputs = restoreExplain.RootElement.GetProperty("Outputs");
             Assert.Equal("rx run restore <target>", restoreOutputs.GetProperty("usage").GetString());
@@ -1748,9 +1777,9 @@ public sealed class CliSmokeTests
             using var stderr = new StringWriter(CultureInfo.InvariantCulture);
             Console.SetOut(stdout);
             Console.SetError(stderr);
-            var directVersionExitCode = await Program.ExecuteAsync(["version"], CancellationToken.None);
+            var directVersionExitCode = await Program.ExecuteAsync(["version", "tag"], CancellationToken.None);
             Assert.Equal(0, directVersionExitCode);
-            Assert.DoesNotContain("configured-version:", stdout.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("configured-version:tag", stdout.ToString(), StringComparison.OrdinalIgnoreCase);
 
             stdout.GetStringBuilder().Clear();
             var configuredVersionExitCode = await Program.ExecuteAsync(["run", "version", "tag"], CancellationToken.None);
@@ -1761,6 +1790,69 @@ public sealed class CliSmokeTests
             var configuredRestoreExitCode = await Program.ExecuteAsync(["run", "restore", "cache"], CancellationToken.None);
             Assert.Equal(0, configuredRestoreExitCode);
             Assert.Contains("configured-restore:cache", stdout.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("failed", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Environment.CurrentDirectory = originalDirectory;
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task EmbeddedStandardVersionRunsThroughBothSupportedRoutes()
+    {
+        var tempDir = Path.Join(Path.GetTempPath(), $"rexo-embedded-version-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var originalDirectory = Environment.CurrentDirectory;
+        var originalOut = Console.Out;
+        var originalError = Console.Error;
+
+        try
+        {
+            await File.WriteAllTextAsync(Path.Join(tempDir, "rexo.json"), """
+                {
+                  "$schema": "https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json",
+                  "schemaVersion": "1.0",
+                  "name": "sample",
+                  "extends": ["embedded:standard"],
+                  "versioning": { "provider": "fixed", "fallback": "3.4.5" },
+                  "aliases": { "repo-version": "version" }
+                }
+                """);
+            Environment.CurrentDirectory = tempDir;
+
+            using var explain = await ExecuteJsonAsync(["explain", "version"]);
+            using var aliasExplain = await ExecuteJsonAsync(["explain", "repo-version"]);
+            var outputs = explain.RootElement.GetProperty("Outputs");
+            Assert.Equal("rx version", outputs.GetProperty("usage").GetString());
+            Assert.Contains("rx version", outputs.GetProperty("examples").EnumerateArray().Select(example => example.GetString()));
+            Assert.Contains("rx run version", outputs.GetProperty("examples").EnumerateArray().Select(example => example.GetString()));
+            Assert.Equal("rx repo-version", aliasExplain.RootElement.GetProperty("Outputs").GetProperty("usage").GetString());
+
+            using var stdout = new StringWriter(CultureInfo.InvariantCulture);
+            using var stderr = new StringWriter(CultureInfo.InvariantCulture);
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+
+            var directExitCode = await Program.ExecuteAsync(["--no-color", "--echo", "full", "version"], CancellationToken.None);
+            Assert.Equal(0, directExitCode);
+            Assert.Contains("Resolved version: 3.4.5", stdout.ToString(), StringComparison.Ordinal);
+
+            stdout.GetStringBuilder().Clear();
+            var runExitCode = await Program.ExecuteAsync(["--no-color", "--echo", "full", "run", "version"], CancellationToken.None);
+            Assert.Equal(0, runExitCode);
+            Assert.Contains("Resolved version: 3.4.5", stdout.ToString(), StringComparison.Ordinal);
+
+            stdout.GetStringBuilder().Clear();
+            var aliasExitCode = await Program.ExecuteAsync(["--no-color", "--echo", "full", "repo-version"], CancellationToken.None);
+            Assert.Equal(0, aliasExitCode);
+            Assert.Contains("Resolved version: 3.4.5", stdout.ToString(), StringComparison.Ordinal);
             Assert.DoesNotContain("failed", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
         }
         finally

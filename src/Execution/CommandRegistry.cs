@@ -47,6 +47,9 @@ public sealed class CommandRegistry
     public bool TryResolveBuiltin(string name, out Func<CommandInvocation, CancellationToken, Task<CommandResult>>? handler) =>
         _builtinHandlers.TryGetValue(name, out handler);
 
+    public bool TryResolveConfigured(string name, out Func<CommandInvocation, CancellationToken, Task<CommandResult>>? handler) =>
+        _configuredHandlers.TryGetValue(name, out handler);
+
     public bool TryGetAliasTarget(string name, out string target)
     {
         if (_aliasTargets.TryGetValue(name, out var aliasTarget))

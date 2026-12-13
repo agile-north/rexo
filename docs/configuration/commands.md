@@ -60,8 +60,11 @@ Omitted `documentation` or `examples` means “no value supplied” and allows t
 merge rule to inherit metadata. Set `documentation: ""` or `examples: []` to explicitly
 clear inherited content. These empty values are retained by serialization and config
 materialization. Examples are display-only invocation strings and are not validated or
-executed. For configured command names reserved by the CLI, such as `restore`, use
-`rx run <command>`; `rx restore` verifies policy sources against the lockfile.
+executed. Most configured commands that share a CLI root name must use
+`rx run <command>`; `rx restore` continues to verify policy sources against the lockfile.
+`rx version` is the compatibility exception: it runs a configured or inherited `version`
+command when one exists, otherwise it prints the Rexo tool version. `rx run version`
+remains available to invoke the configured command explicitly.
 
 ### Hidden commands (`hidden`)
 

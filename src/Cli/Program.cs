@@ -164,8 +164,10 @@ public static class Program
 
         return rootCommand switch
         {
-            CliRootCommand.Version => await RunVersionBuiltinAsync(
-                workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
+            CliRootCommand.Version => executor.Registry.TryResolveConfigured(command, out _)
+                ? await RunDirectAsync(command, cleanArgs, executor, config, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken)
+                : await RunVersionBuiltinAsync(
+                    workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
             CliRootCommand.Doctor => await RunBuiltinAsync(executor, "doctor", EmptyInvocation(workingDir, outputSettings, dryRun, debug), config, outputSettings, verbose, quiet, cancellationToken),
             CliRootCommand.Check => await RunDirectAsync(command, cleanArgs, executor, config, workingDir, config, outputSettings, verbose, quiet, dryRun, debug, cancellationToken),
             CliRootCommand.Capabilities => await RunBuiltinAsync(executor, "capabilities", EmptyInvocation(workingDir, outputSettings, dryRun, debug), config, outputSettings, verbose, quiet, cancellationToken),

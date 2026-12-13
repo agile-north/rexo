@@ -42,9 +42,16 @@ public static class CliCommandRouting
                 : CliRootCommand.Configured;
     }
 
-    public static bool RequiresRunPrefix(string commandName)
+    public static bool RequiresRunPrefix(string commandName, bool configuredCommandAvailable = false)
     {
         var firstWord = commandName.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
-        return firstWord is not null && Resolve(firstWord) != CliRootCommand.Configured;
+        if (firstWord is null)
+        {
+            return false;
+        }
+
+        var rootCommand = Resolve(firstWord);
+        return rootCommand != CliRootCommand.Configured &&
+            !(rootCommand == CliRootCommand.Version && configuredCommandAvailable);
     }
 }

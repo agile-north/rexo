@@ -9,7 +9,7 @@
             {
                 <Panel Title="Command Metadata" Border="BoxBorder.Rounded" BorderColor="Color.Aqua" Expand="true">
                     <Rows>
-                        <Markup Content="@($"Usage: {CommandDocumentationFormatter.BuildUsage(DecodedCommand, commandConfig, CliCommandRouting.RequiresRunPrefix(DecodedCommand))}")" Foreground="Color.Grey70" />
+                        <Markup Content="@($"Usage: {CommandDocumentationFormatter.BuildUsage(DecodedCommand, commandConfig, UseRunInvocation)}")" Foreground="Color.Grey70" />
                         <Markup Content="@GetCommandDescription()" Foreground="Color.Grey70" />
                         <Markup Content="@($"args: {commandConfig.Args?.Count ?? 0} | options: {commandConfig.Options?.Count ?? 0} | steps: {commandConfig.Steps?.Count ?? 0}")" Foreground="Color.Grey70" />
                         @if (!string.IsNullOrWhiteSpace(commandConfig.Documentation))
@@ -110,6 +110,10 @@
     private Dictionary<string, string?> optionValues = new(StringComparer.OrdinalIgnoreCase);
     private DateTimeOffset runningSince;
     private string elapsedLabel = "0.0s";
+    private bool UseRunInvocation =>
+        CliCommandRouting.RequiresRunPrefix(
+            DecodedCommand,
+            TuiRuntimeContext.Executor.Registry.TryResolveConfigured(DecodedCommand, out _));
 
     protected override void OnInitialized()
     {

@@ -1350,7 +1350,7 @@ public static class BuiltinCommandRegistration
         return CommandDocumentationFormatter.BuildUsage(
             commandName,
             command,
-            CliCommandRouting.RequiresRunPrefix(commandName));
+            CliCommandRouting.RequiresRunPrefix(commandName, configuredCommandAvailable: true));
     }
 
     private static async Task<CommandResult> RunSecretsDoctorAsync(

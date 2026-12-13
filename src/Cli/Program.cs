@@ -265,7 +265,7 @@ public static class Program
         var commandWords = args.Skip(1).TakeWhile(argument => !argument.StartsWith("--", StringComparison.Ordinal));
         var commandName = string.Join(" ", commandWords);
         var optionArgs = args.Skip(1).Skip(commandName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length);
-        var (_, parsedOptions) = ParseArgsAndOptions(optionArgs);
+        var (_, parsedOptions, _) = ParseArgsAndOptions(optionArgs);
         var invocation = CreateInvocation(
             new Dictionary<string, string> { ["command"] = commandName },
             parsedOptions,
@@ -977,19 +977,15 @@ public static class Program
             var candidateName = string.Join(" ", candidateArgs.Take(wordCount));
             if (!executor.Registry.TryResolve(candidateName, out _)) continue;
 
+            var cmdConfig = FindConfiguredCommandConfig(candidateName, config);
             var remainingArgs = candidateArgs.Skip(wordCount).ToList();
-            var (parsedArgs, parsedOptions) = ParseArgsAndOptions(remainingArgs);
+            var (parsedArgs, parsedOptions, positionalArgs) = ParseArgsAndOptions(remainingArgs, cmdConfig?.Options);
 
             // Map positional args to declared arg names when config defines them
-            var cmdConfig = FindConfiguredCommandConfig(candidateName, config);
             if (cmdConfig?.Args is { Count: > 0 })
             {
                 var argNames = cmdConfig.Args.Keys.ToArray();
-                var positionalArgs = remainingArgs
-                    .Where(a => !a.StartsWith("--", StringComparison.Ordinal))
-                    .ToArray();
-
-                for (var i = 0; i < Math.Min(argNames.Length, positionalArgs.Length); i++)
+                for (var i = 0; i < Math.Min(argNames.Length, positionalArgs.Count); i++)
                 {
                     parsedArgs = new Dictionary<string, string>(parsedArgs)
                     {
@@ -1038,7 +1034,7 @@ public static class Program
             remainingArgs.RemoveAt(0);
         }
 
-        var (parsedArgs, parsedOptions) = ParseArgsAndOptions(remainingArgs);
+        var (parsedArgs, parsedOptions, _) = ParseArgsAndOptions(remainingArgs);
         if (!string.IsNullOrWhiteSpace(mode))
         {
             parsedOptions = new Dictionary<string, string?>(parsedOptions)
@@ -1080,7 +1076,7 @@ public static class Program
         CancellationToken cancellationToken)
     {
         var remainingArgs = args.Skip(1).ToList();
-        var (parsedArgs, parsedOptions) = ParseArgsAndOptions(remainingArgs);
+        var (parsedArgs, parsedOptions, _) = ParseArgsAndOptions(remainingArgs);
         var invocation = CreateInvocation(parsedArgs, parsedOptions, outputSettings, workingDir, dryRun, debug);
 
         var startedAt = DateTimeOffset.UtcNow;
@@ -1114,19 +1110,15 @@ public static class Program
             var candidateName = string.Join(" ", args.Take(wordCount));
             if (!executor.Registry.TryResolve(candidateName, out _)) continue;
 
+            var cmdConfig = FindConfiguredCommandConfig(candidateName, config);
             var remainingArgs = args.Skip(wordCount).ToList();
-            var (parsedArgs, parsedOptions) = ParseArgsAndOptions(remainingArgs);
+            var (parsedArgs, parsedOptions, positionalArgs) = ParseArgsAndOptions(remainingArgs, cmdConfig?.Options);
 
             // If config defines arg names, map positional args to them
-            var cmdConfig = FindConfiguredCommandConfig(candidateName, config);
             if (cmdConfig?.Args is { Count: > 0 })
             {
                 var argNames = cmdConfig.Args.Keys.ToArray();
-                var positionalArgs = remainingArgs
-                    .Where(a => !a.StartsWith("--", StringComparison.Ordinal))
-                    .ToArray();
-
-                for (var i = 0; i < Math.Min(argNames.Length, positionalArgs.Length); i++)
+                for (var i = 0; i < Math.Min(argNames.Length, positionalArgs.Count); i++)
                 {
                     parsedArgs = new Dictionary<string, string>(parsedArgs)
                     {
@@ -1532,39 +1524,70 @@ public static class Program
         return (clean, json, jsonFile, echoMode, echoOptionOccurrences, verbose, debug, quiet, dryRun, nonInteractive, color, setOverrides, explicitEnvironmentName, explicitSourceBranch);
     }
 
-    private static (IReadOnlyDictionary<string, string> args, IReadOnlyDictionary<string, string?> options)
-        ParseArgsAndOptions(IEnumerable<string> args)
+    private static (
+        IReadOnlyDictionary<string, string> args,
+        IReadOnlyDictionary<string, string?> options,
+        IReadOnlyList<string> positionalArgs)
+        ParseArgsAndOptions(
+            IEnumerable<string> args,
+            IReadOnlyDictionary<string, RepoOptionConfig>? declaredOptions = null)
     {
         var parsedArgs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var parsedOptions = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var positionalArgs = new List<string>();
         var argList = args.ToList();
 
         for (var i = 0; i < argList.Count; i++)
         {
             var a = argList[i];
-            if (a.StartsWith("--", StringComparison.Ordinal))
+            if (!a.StartsWith("--", StringComparison.Ordinal))
             {
-                var key = a[2..];
-                var equalsIndex = key.IndexOf('=', StringComparison.Ordinal);
-                if (equalsIndex >= 0)
-                {
-                    parsedOptions[key[..equalsIndex]] = key[(equalsIndex + 1)..];
-                    continue;
-                }
+                positionalArgs.Add(a);
+                continue;
+            }
 
-                // Check for --key value vs --key (bool flag)
-                if (i + 1 < argList.Count && !argList[i + 1].StartsWith("--", StringComparison.Ordinal))
-                {
-                    parsedOptions[key] = argList[++i];
-                }
-                else
-                {
-                    parsedOptions[key] = "true";
-                }
+            var key = a[2..];
+            var equalsIndex = key.IndexOf('=', StringComparison.Ordinal);
+            if (equalsIndex >= 0)
+            {
+                parsedOptions[key[..equalsIndex]] = key[(equalsIndex + 1)..];
+                continue;
+            }
+
+            var optionName = key;
+            var isDeclaredBoolean = IsDeclaredBooleanOption(declaredOptions, optionName);
+            if (i + 1 < argList.Count && !argList[i + 1].StartsWith("--", StringComparison.Ordinal) &&
+                (!isDeclaredBoolean || bool.TryParse(argList[i + 1], out _)))
+            {
+                parsedOptions[optionName] = argList[++i];
+            }
+            else
+            {
+                parsedOptions[optionName] = "true";
             }
         }
 
-        return (parsedArgs, parsedOptions);
+        return (parsedArgs, parsedOptions, positionalArgs);
+    }
+
+    private static bool IsDeclaredBooleanOption(
+        IReadOnlyDictionary<string, RepoOptionConfig>? declaredOptions,
+        string optionName)
+    {
+        if (declaredOptions is null)
+        {
+            return false;
+        }
+
+        foreach (var (name, option) in declaredOptions)
+        {
+            if (string.Equals(name, optionName, StringComparison.OrdinalIgnoreCase))
+            {
+                return CommandDocumentationFormatter.IsBooleanOption(option.Type);
+            }
+        }
+
+        return false;
     }
 
     private static void PrintHelp()
@@ -1827,19 +1850,14 @@ public static class Program
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         while (visited.Add(resolvedName))
         {
-            string? aliasTarget = null;
-            foreach (var (alias, target) in config.Aliases ?? [])
-            {
-                if (string.Equals(alias, resolvedName, StringComparison.OrdinalIgnoreCase))
-                {
-                    aliasTarget = target;
-                    break;
-                }
-            }
-
-            if (aliasTarget is null)
+            if (!TryGetAliasTarget(config.Aliases, resolvedName, out var aliasTarget))
             {
                 break;
+            }
+
+            if (visited.Contains(aliasTarget))
+            {
+                return null;
             }
 
             resolvedName = aliasTarget;
@@ -1857,6 +1875,27 @@ public static class Program
         }
 
         return null;
+    }
+
+    private static bool TryGetAliasTarget(
+        IReadOnlyDictionary<string, string>? aliases,
+        string alias,
+        out string target)
+    {
+        if (aliases is not null)
+        {
+            foreach (var (name, value) in aliases)
+            {
+                if (string.Equals(name, alias, StringComparison.OrdinalIgnoreCase))
+                {
+                    target = value;
+                    return true;
+                }
+            }
+        }
+
+        target = string.Empty;
+        return false;
     }
 
     private static IReadOnlyList<string> RestoreEchoOptionOccurrences(

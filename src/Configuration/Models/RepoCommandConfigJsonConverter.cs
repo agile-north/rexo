@@ -61,12 +61,12 @@ internal sealed class RepoCommandConfigJsonConverter : JsonConverter<RepoCommand
             writer.WriteString("description", value.Description);
         }
 
-        if (!string.IsNullOrEmpty(value.Documentation))
+        if (value.Documentation is not null)
         {
             writer.WriteString("documentation", value.Documentation);
         }
 
-        if (value.Examples is { Length: > 0 })
+        if (value.Examples is not null)
         {
             writer.WritePropertyName("examples");
             JsonSerializer.Serialize(writer, value.Examples, options);

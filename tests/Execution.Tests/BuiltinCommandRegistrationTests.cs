@@ -14,6 +14,9 @@ public sealed class BuiltinCommandRegistrationTests
             JsonFile: null,
             WorkingDirectory: "C:\\repo");
 
+    private static CommandInvocation ExplainInvocation(string commandName) =>
+        EmptyInvocation() with { Args = new Dictionary<string, string> { ["command"] = commandName } };
+
     [Fact]
     public async Task VersionCommandReturnsSuccess()
     {
@@ -994,7 +997,7 @@ public sealed class BuiltinCommandRegistrationTests
     }
 
     [Fact]
-    public async Task ExplainAliasWithNoMatchingCommandShowsAliasOnly()
+    public async Task ExplainAliasToBuiltinShowsResolvedBuiltinDetails()
     {
         var config = new RepoConfig(
             Name: "test",
@@ -1017,6 +1020,37 @@ public sealed class BuiltinCommandRegistrationTests
         Assert.True(result.Success);
         Assert.Contains("r", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("restore", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Built-in command: restore", result.Message ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExplainAliasWithUnresolvedTargetReturnsFailure()
+    {
+        var config = new RepoConfig(
+            Name: "test",
+            Commands: new Dictionary<string, RepoCommandConfig>(),
+            Aliases: new Dictionary<string, string> { ["r"] = "missing" });
+        var executor = new DefaultCommandExecutor(BuiltinCommandRegistration.CreateDefault(config));
+
+        var result = await executor.ExecuteAsync("explain", ExplainInvocation("r"), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Contains("missing", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ExplainAliasCycleReturnsFailure()
+    {
+        var config = new RepoConfig(
+            Name: "test",
+            Commands: new Dictionary<string, RepoCommandConfig>(),
+            Aliases: new Dictionary<string, string> { ["first"] = "second", ["second"] = "first" });
+        var executor = new DefaultCommandExecutor(BuiltinCommandRegistration.CreateDefault(config));
+
+        var result = await executor.ExecuteAsync("explain", ExplainInvocation("first"), CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Contains("cycle", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -1052,7 +1086,7 @@ public sealed class BuiltinCommandRegistrationTests
             Aliases: new Dictionary<string, string>
             {
                 ["db"] = "backup",
-                ["backup"] = "database backup",
+                ["backup"] = "Database Backup",
             });
         var executor = new DefaultCommandExecutor(BuiltinCommandRegistration.CreateDefault(config));
         var invocation = new CommandInvocation(

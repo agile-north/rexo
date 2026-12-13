@@ -53,6 +53,11 @@ public sealed class RepoConfigurationLoaderTests
                 }
               },
               "steps": []
+            },
+            "cleared": {
+              "documentation": "",
+              "examples": [],
+              "steps": []
             }
           },
           "aliases": {}
@@ -75,6 +80,14 @@ public sealed class RepoConfigurationLoaderTests
             var serializedCommand = serialized.RootElement.GetProperty("commands").GetProperty("release");
             Assert.Equal(command.Documentation, serializedCommand.GetProperty("documentation").GetString());
             Assert.Equal("Publish artifacts.", serializedCommand.GetProperty("options").GetProperty("push").GetProperty("description").GetString());
+            var cleared = config.Commands["cleared"];
+            Assert.Equal(string.Empty, cleared.Documentation);
+            Assert.Empty(cleared.Examples!);
+            var serializedCleared = serialized.RootElement.GetProperty("commands").GetProperty("cleared");
+            Assert.True(serializedCleared.TryGetProperty("documentation", out var emptyDocumentation));
+            Assert.Equal(string.Empty, emptyDocumentation.GetString());
+            Assert.True(serializedCleared.TryGetProperty("examples", out var emptyExamples));
+            Assert.Empty(emptyExamples.EnumerateArray());
     }
     finally
     {
@@ -2105,7 +2118,11 @@ public sealed class RepoConfigurationLoaderTests
         "schemaVersion": "1.0",
         "name": "base",
         "commands": {
-          "build": { "steps": [ { "id": "base-step", "run": "echo base" } ] }
+          "build": {
+            "documentation": "base documentation",
+            "examples": ["rx build base"],
+            "steps": [ { "id": "base-step", "run": "echo base" } ]
+          }
         },
         "aliases": {}
       }
@@ -2119,7 +2136,12 @@ public sealed class RepoConfigurationLoaderTests
         "name": "child",
         "extends": ["./base.json"],
         "commands": {
-          "build": { "merge": "append", "steps": [ { "id": "child-step", "run": "echo child" } ] }
+          "build": {
+            "merge": "append",
+            "documentation": "child documentation",
+            "examples": ["rx build child"],
+            "steps": [ { "id": "child-step", "run": "echo child" } ]
+          }
         },
         "aliases": {}
       }
@@ -2133,6 +2155,8 @@ public sealed class RepoConfigurationLoaderTests
       Assert.Equal(2, steps.Count);
       Assert.Equal("base-step", steps[0].Id);
       Assert.Equal("child-step", steps[1].Id);
+      Assert.Equal("base documentation", config.Commands["build"].Documentation);
+      Assert.Equal(["rx build base"], config.Commands["build"].Examples!);
     }
     finally
     {
@@ -2154,7 +2178,11 @@ public sealed class RepoConfigurationLoaderTests
         "schemaVersion": "1.0",
         "name": "base",
         "commands": {
-          "build": { "steps": [ { "id": "base-step", "run": "echo base" } ] }
+          "build": {
+            "documentation": "base documentation",
+            "examples": ["rx build base"],
+            "steps": [ { "id": "base-step", "run": "echo base" } ]
+          }
         },
         "aliases": {}
       }
@@ -2168,7 +2196,12 @@ public sealed class RepoConfigurationLoaderTests
         "name": "child",
         "extends": ["./base.json"],
         "commands": {
-          "build": { "merge": "prepend", "steps": [ { "id": "child-step", "run": "echo child" } ] }
+          "build": {
+            "merge": "prepend",
+            "documentation": "",
+            "examples": [],
+            "steps": [ { "id": "child-step", "run": "echo child" } ]
+          }
         },
         "aliases": {}
       }
@@ -2182,6 +2215,8 @@ public sealed class RepoConfigurationLoaderTests
       Assert.Equal(2, steps.Count);
       Assert.Equal("child-step", steps[0].Id);
       Assert.Equal("base-step", steps[1].Id);
+      Assert.Equal(string.Empty, config.Commands["build"].Documentation);
+      Assert.Empty(config.Commands["build"].Examples!);
     }
     finally
     {
@@ -2203,7 +2238,11 @@ public sealed class RepoConfigurationLoaderTests
         "schemaVersion": "1.0",
         "name": "base",
         "commands": {
-          "build": { "steps": [ { "id": "content-step", "run": "echo content" } ] }
+          "build": {
+            "documentation": "base documentation",
+            "examples": ["rx build base"],
+            "steps": [ { "id": "content-step", "run": "echo content" } ]
+          }
         },
         "aliases": {}
       }
@@ -2219,6 +2258,8 @@ public sealed class RepoConfigurationLoaderTests
         "commands": {
           "build": {
             "merge": "wrap",
+            "documentation": "wrapper documentation",
+            "examples": ["rx build wrapper"],
             "steps": [
               { "id": "before", "run": "echo before" },
               { "id": "continuation", "command": "build" },
@@ -2239,6 +2280,8 @@ public sealed class RepoConfigurationLoaderTests
       Assert.Equal("before", steps[0].Id);
       Assert.Equal("content-step", steps[1].Id);   // base step injected at continuation point
       Assert.Equal("after", steps[2].Id);
+      Assert.Equal("wrapper documentation", config.Commands["build"].Documentation);
+      Assert.Equal(["rx build wrapper"], config.Commands["build"].Examples!);
     }
     finally
     {
@@ -2260,7 +2303,11 @@ public sealed class RepoConfigurationLoaderTests
         "schemaVersion": "1.0",
         "name": "base",
         "commands": {
-          "build": { "steps": [ { "id": "base-step", "run": "echo base" } ] }
+          "build": {
+            "documentation": "base documentation",
+            "examples": ["rx build base"],
+            "steps": [ { "id": "base-step", "run": "echo base" } ]
+          }
         },
         "aliases": {}
       }
@@ -2315,7 +2362,11 @@ public sealed class RepoConfigurationLoaderTests
         "schemaVersion": "1.0",
         "name": "base",
         "commands": {
-          "build": { "steps": [ { "id": "base-step", "run": "echo base" } ] }
+          "build": {
+            "documentation": "base documentation",
+            "examples": ["rx build base"],
+            "steps": [ { "id": "base-step", "run": "echo base" } ]
+          }
         },
         "aliases": {}
       }
@@ -2329,7 +2380,12 @@ public sealed class RepoConfigurationLoaderTests
         "name": "child",
         "extends": ["./base.json"],
         "commands": {
-          "build": { "merge": "layer", "steps": [ { "id": "child-step", "run": "echo child" } ] }
+          "build": {
+            "merge": "layer",
+            "documentation": "child documentation",
+            "examples": ["rx build child"],
+            "steps": [ { "id": "child-step", "run": "echo child" } ]
+          }
         },
         "aliases": {}
       }
@@ -2343,6 +2399,8 @@ public sealed class RepoConfigurationLoaderTests
       // layer: base wins, child steps are not included (lower layer does not auto-continue)
       Assert.Single(steps);
       Assert.Equal("base-step", steps[0].Id);
+      Assert.Equal("base documentation", config.Commands["build"].Documentation);
+      Assert.Equal(["rx build base"], config.Commands["build"].Examples!);
     }
     finally
     {
@@ -2364,7 +2422,11 @@ public sealed class RepoConfigurationLoaderTests
         "schemaVersion": "1.0",
         "name": "base",
         "commands": {
-          "build": { "steps": [ { "id": "base-step", "run": "echo base" } ] }
+          "build": {
+            "documentation": "base documentation",
+            "examples": ["rx build base"],
+            "steps": [ { "id": "base-step", "run": "echo base" } ]
+          }
         },
         "aliases": {}
       }
@@ -2378,7 +2440,11 @@ public sealed class RepoConfigurationLoaderTests
         "name": "child",
         "extends": ["./base.json"],
         "commands": {
-          "build": { "steps": [ { "id": "child-step", "run": "echo child" } ] }
+          "build": {
+            "documentation": "child documentation",
+            "examples": ["rx build child"],
+            "steps": [ { "id": "child-step", "run": "echo child" } ]
+          }
         },
         "aliases": {}
       }
@@ -2392,6 +2458,8 @@ public sealed class RepoConfigurationLoaderTests
       // No merge field → replace (default): child wins entirely
       Assert.Single(steps);
       Assert.Equal("child-step", steps[0].Id);
+      Assert.Equal("child documentation", config.Commands["build"].Documentation);
+      Assert.Equal(["rx build child"], config.Commands["build"].Examples!);
     }
     finally
     {
@@ -2413,6 +2481,8 @@ public sealed class RepoConfigurationLoaderTests
         "name": "base",
         "commands": {
           "build": {
+            "documentation": "base documentation",
+            "examples": ["rx build base"],
             "steps": [
               { "id": "restore", "run": "echo restore" },
               { "id": "build", "run": "echo build" },
@@ -2433,6 +2503,8 @@ public sealed class RepoConfigurationLoaderTests
         "extends": ["./base.json"],
         "commands": {
           "build": {
+            "documentation": "",
+            "examples": [],
             "steps": [],
             "stepOps": {
               "remove": ["test"],
@@ -2466,6 +2538,8 @@ public sealed class RepoConfigurationLoaderTests
       Assert.Equal("build", steps[2].Id);
       Assert.Equal("echo build --no-restore", steps[2].Run);
       Assert.Equal("notify", steps[3].Id);
+      Assert.Equal(string.Empty, config.Commands["build"].Documentation);
+      Assert.Empty(config.Commands["build"].Examples!);
     }
     finally
     {

@@ -64,7 +64,7 @@
       "description": "Resolve repository version.",
       "documentation": "Resolves the configured version using the selected version provider without building or publishing artifacts.",
       "examples": [
-        "rx version"
+        "rx run version"
       ],
       "options": {},
       "steps": [

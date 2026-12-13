@@ -16,6 +16,13 @@ using Rexo.Versioning;
 
 public static class BuiltinCommandRegistration
 {
+    private static readonly HashSet<string> ExplainBuiltinNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "version", "list", "explain", "doctor", "check", "graph", "completion", "secrets",
+        "secrets doctor", "secrets preflight", "capabilities", "init", "new", "run", "help", "ui",
+        "restore", "update", "promote", "config", "config resolved", "config sources",
+        "config materialize", "explain version", "policies", "policies list", "policies show",
+    };
     private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
     private static readonly JsonSerializerOptions GraphJsonOptions = new()
     {
@@ -1043,39 +1050,105 @@ public static class BuiltinCommandRegistration
             return CommandResult.Fail("explain", 1, "Usage: rx explain <command>");
         }
 
-        var builtins = new[] { "version", "list", "explain", "doctor", "check", "graph", "completion", "secrets", "secrets doctor", "secrets preflight", "capabilities", "init", "new", "run", "help", "ui",
-            "config", "config resolved", "config sources", "config materialize",
-            "explain version", "policies", "policies list", "policies show" };
-        if (builtins.Contains(commandName, StringComparer.OrdinalIgnoreCase))
-        {
-            return CommandResult.Ok("explain", $"Built-in command: {commandName}\n  This is a built-in command that is always available.");
-        }
-
         var aliasChain = new List<string>();
         var resolvedName = commandName;
         var visitedAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        while (config?.Aliases?.TryGetValue(resolvedName, out var targetName) == true &&
-               targetName is not null &&
-               visitedAliases.Add(resolvedName))
+        while (TryGetAliasTarget(config?.Aliases, resolvedName, out var targetName))
         {
+            if (!visitedAliases.Add(resolvedName))
+            {
+                aliasChain.Add($"{resolvedName} -> {targetName}");
+                return CommandResult.Fail("explain", 8, $"Alias cycle detected: {string.Join(" -> ", aliasChain)}.");
+            }
+
             aliasChain.Add($"{resolvedName} -> {targetName}");
             resolvedName = targetName;
         }
 
-        if (config?.Commands?.TryGetValue(resolvedName, out var cmd) == true && cmd is not null)
+        if (TryGetCommandConfig(config?.Commands, resolvedName, out var cmd, out var registeredName))
         {
-            return BuildCommandExplainResult(commandName, resolvedName, aliasChain, cmd, config);
+            return BuildCommandExplainResult(commandName, registeredName, aliasChain, cmd, config!);
         }
 
-        if (aliasChain.Count > 0)
+        if (ExplainBuiltinNames.Contains(resolvedName))
         {
-            return CommandResult.Ok(
-                "explain",
-                string.Join("\n", aliasChain.Select((alias, index) =>
-                    index == 0 ? $"Alias: {alias.Replace(" -> ", "  → ", StringComparison.Ordinal)}" : $"  Alias: {alias}")));
+            return BuildBuiltinExplainResult(commandName, resolvedName, aliasChain);
         }
 
-        return CommandResult.Fail("explain", 8, $"Command '{commandName}' not found.");
+        var unresolved = aliasChain.Count > 0
+            ? $"Alias target '{resolvedName}' not found."
+            : $"Command '{commandName}' not found.";
+        return CommandResult.Fail("explain", 8, unresolved);
+    }
+
+    private static bool TryGetAliasTarget(
+        IReadOnlyDictionary<string, string>? aliases,
+        string alias,
+        out string target)
+    {
+        if (aliases is not null)
+        {
+            foreach (var (name, value) in aliases)
+            {
+                if (string.Equals(name, alias, StringComparison.OrdinalIgnoreCase))
+                {
+                    target = value;
+                    return true;
+                }
+            }
+        }
+
+        target = string.Empty;
+        return false;
+    }
+
+    private static bool TryGetCommandConfig(
+        IReadOnlyDictionary<string, RepoCommandConfig>? commands,
+        string commandName,
+        out RepoCommandConfig command,
+        out string registeredName)
+    {
+        if (commands is not null)
+        {
+            foreach (var (name, value) in commands)
+            {
+                if (string.Equals(name, commandName, StringComparison.OrdinalIgnoreCase))
+                {
+                    command = value;
+                    registeredName = name;
+                    return true;
+                }
+            }
+        }
+
+        command = null!;
+        registeredName = string.Empty;
+        return false;
+    }
+
+    private static CommandResult BuildBuiltinExplainResult(
+        string requestedName,
+        string resolvedName,
+        IReadOnlyList<string> aliasChain)
+    {
+        var lines = aliasChain.Select((alias, index) =>
+            index == 0 ? $"Alias: {alias.Replace(" -> ", "  → ", StringComparison.Ordinal)}" : $"  Alias: {alias}").ToList();
+        lines.Add($"Built-in command: {resolvedName}");
+        lines.Add("  This is a built-in command that is always available.");
+
+        return new CommandResult("explain", true, 0, string.Join("\n", lines), new Dictionary<string, object?>
+        {
+            ["command"] = resolvedName,
+            ["requestedCommand"] = requestedName,
+            ["aliases"] = aliasChain,
+            ["description"] = null,
+            ["documentation"] = null,
+            ["usage"] = $"rx {resolvedName}",
+            ["arguments"] = Array.Empty<object>(),
+            ["options"] = Array.Empty<object>(),
+            ["examples"] = Array.Empty<string>(),
+            ["steps"] = Array.Empty<object>(),
+        });
     }
 
     private static CommandResult BuildCommandExplainResult(
@@ -1134,8 +1207,7 @@ public static class BuiltinCommandRegistration
             lines.Add("  Arguments:");
             foreach (var (argName, argConfig) in command.Args)
             {
-                var required = argConfig.Required ? "required" : "optional";
-                lines.Add($"    {argName} ({required}): {argConfig.Description ?? string.Empty}");
+                lines.Add($"    {CommandDocumentationFormatter.FormatArgument(argName, argConfig)}");
             }
         }
 
@@ -1144,16 +1216,7 @@ public static class BuiltinCommandRegistration
             lines.Add("  Options:");
             foreach (var (optionName, optionConfig) in command.Options)
             {
-                var defaultValue = optionConfig.Default is not null
-                    ? $" [default: {FormatOptionDefault(optionConfig.Default.Value)}]"
-                    : string.Empty;
-                var allowed = optionConfig.Allowed is { Length: > 0 }
-                    ? $" [allowed: {string.Join(", ", optionConfig.Allowed)}]"
-                    : string.Empty;
-                var description = string.IsNullOrWhiteSpace(optionConfig.Description)
-                    ? string.Empty
-                    : $": {optionConfig.Description}";
-                lines.Add($"    --{optionName} ({optionConfig.Type}){defaultValue}{allowed}{description}");
+                lines.Add($"    {CommandDocumentationFormatter.FormatOption(optionName, optionConfig)}");
             }
         }
 
@@ -1222,6 +1285,12 @@ public static class BuiltinCommandRegistration
             description = step.Description,
             when = step.When,
             whenExists = step.WhenExists,
+            parallel = step.Parallel,
+            dependsOn = step.DependsOn,
+            continueOnError = step.ContinueOnError,
+            alwaysRun = step.AlwaysRun,
+            outputPattern = step.OutputPattern,
+            outputFile = step.OutputFile,
         }).ToArray();
         var outputs = new Dictionary<string, object?>
         {
@@ -1247,6 +1316,21 @@ public static class BuiltinCommandRegistration
             }).ToArray(),
             ["examples"] = command.Examples ?? [],
             ["steps"] = structuredSteps,
+            ["layers"] = config.Extends ?? [],
+            ["merge"] = command.Merge,
+            ["maxParallel"] = command.MaxParallel,
+            ["pushRules"] = config.Runtime?.Push is { } pushOutput ? new
+            {
+                enabled = pushOutput.Enabled,
+                noPushInPullRequest = pushOutput.NoPushInPullRequest,
+                requireCleanWorkingTree = pushOutput.RequireCleanWorkingTree,
+                branches = pushOutput.Branches,
+            } : null,
+            ["versioning"] = config.Versioning is { } versioningOutput ? new
+            {
+                provider = versioningOutput.Provider,
+                fallback = versioningOutput.Fallback,
+            } : null,
         };
 
         return new CommandResult("explain", true, 0, string.Join("\n", lines), outputs);
@@ -1254,27 +1338,7 @@ public static class BuiltinCommandRegistration
 
     private static string BuildCommandUsage(string commandName, RepoCommandConfig command)
     {
-        var usage = new System.Text.StringBuilder($"rx {commandName}");
-        if (command.Args is { Count: > 0 })
-        {
-            foreach (var (argumentName, argument) in command.Args)
-            {
-                _ = usage.Append(argument.Required
-                    ? $" <{argumentName}>"
-                    : $" [<{argumentName}>]");
-            }
-        }
-
-        foreach (var (optionName, option) in command.Options)
-        {
-            var optionUsage = option.Type.Equals("bool", StringComparison.OrdinalIgnoreCase) ||
-                              option.Type.Equals("boolean", StringComparison.OrdinalIgnoreCase)
-                ? $" [--{optionName}]"
-                : $" [--{optionName} <value>]";
-            _ = usage.Append(optionUsage);
-        }
-
-        return usage.ToString();
+        return CommandDocumentationFormatter.BuildUsage(commandName, command);
     }
 
     private static async Task<CommandResult> RunSecretsDoctorAsync(
@@ -1381,13 +1445,6 @@ public static class BuiltinCommandRegistration
 
         return config.Secrets?.Defaults?.Provider ?? "env";
     }
-
-    private static string FormatOptionDefault(System.Text.Json.JsonElement value) =>
-        value.ValueKind switch
-        {
-            System.Text.Json.JsonValueKind.String => value.GetString() ?? string.Empty,
-            _ => value.ToString(),
-        };
 
     private static IReadOnlyList<string> GetMappedEnvironmentNames(RepoSecretConfig definition)
     {

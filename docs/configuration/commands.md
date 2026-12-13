@@ -49,6 +49,20 @@ command's documentation. Use `rx explain <command> --json` for the same informat
 as structured JSON. Omitting these fields preserves the concise, backward-compatible
 inspection output.
 
+Documentation metadata follows the command merge result. With no merge mode, the child
+command replaces the base command; `layer` keeps the base command and `replace` keeps the
+child command. For composed commands, `append` prefers base metadata, while `prepend` and
+`wrap` prefer metadata from the child/wrapper; missing values fall back to the other side.
+Step-operation merges prefer explicitly supplied child metadata and otherwise retain the
+base value. Option objects continue to use their existing replacement behavior.
+
+Omitted `documentation` or `examples` means “no value supplied” and allows the applicable
+merge rule to inherit metadata. Set `documentation: ""` or `examples: []` to explicitly
+clear inherited content. These empty values are retained by serialization and config
+materialization. Examples are display-only invocation strings and are not validated or
+executed. For configured command names reserved by the CLI, such as `restore`, use
+`rx run <command>`; `rx restore` verifies policy sources against the lockfile.
+
 ### Hidden commands (`hidden`)
 
 Use `hidden: true` for helper commands that should stay callable but not appear in default discovery output.

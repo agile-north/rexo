@@ -50,9 +50,9 @@
   "commands": {
     "restore": {
       "description": "Install Node.js dependencies using the lockfile (npm ci / pnpm|yarn|bun install --frozen-lockfile).",
-      "documentation": "Installs Node.js dependencies using the selected package manager and its frozen lockfile mode. Set vars.node.restore.command to provide a custom install command.",
+      "documentation": "Installs Node.js dependencies using the selected package manager and its frozen lockfile mode. Invoke the configured policy command with rx run restore; rx restore is reserved for verifying policy sources against the lockfile. Set vars.node.restore.command to provide a custom install command.",
       "examples": [
-        "rx restore"
+        "rx run restore"
       ],
       "container": "{{vars.node.container}}",
       "steps": [

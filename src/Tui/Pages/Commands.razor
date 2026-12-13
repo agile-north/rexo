@@ -17,18 +17,6 @@
                             {
                                 <Markup Content="@command.Description" Foreground="Color.Grey70" />
                             }
-                            @if (!string.IsNullOrWhiteSpace(command.Documentation))
-                            {
-                                <Markup Content="@command.Documentation" Foreground="Color.Grey70" />
-                            }
-                            @foreach (var detail in command.Details)
-                            {
-                                <Markup Content="@detail" Foreground="Color.Grey70" />
-                            }
-                            @foreach (var example in command.Examples)
-                            {
-                                <Markup Content="@($"Example: {example}")" Foreground="Color.Grey70" />
-                            }
                             <TextButton Content="Run" OnClick="@(() => OpenCommand(command.Name))" BackgroundColor="Color.Grey" FocusedColor="Color.DeepSkyBlue1" />
                         </Rows>
                     </Panel>
@@ -53,10 +41,7 @@
         string Name,
         string Source,
         string? Description,
-        int StepCount,
-        string? Documentation,
-        IReadOnlyList<string> Details,
-        IReadOnlyList<string> Examples);
+        int StepCount);
 
     private IReadOnlyList<CommandEntry> AllCommands => TuiRuntimeContext.Executor.Registry.Names
         .Select(BuildEntry)
@@ -68,9 +53,6 @@
             string.IsNullOrWhiteSpace(search) ||
             cmd.Name.Contains(search, StringComparison.OrdinalIgnoreCase) ||
             (cmd.Description?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false) ||
-            (cmd.Documentation?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false) ||
-            cmd.Examples.Any(example => example.Contains(search, StringComparison.OrdinalIgnoreCase)) ||
-            cmd.Details.Any(detail => detail.Contains(search, StringComparison.OrdinalIgnoreCase)) ||
             cmd.Source.Contains(search, StringComparison.OrdinalIgnoreCase))
         .ToArray();
 
@@ -89,65 +71,88 @@
     private CommandEntry BuildEntry(string name)
     {
         var config = TuiRuntimeContext.Config;
+        var commands = config?.Commands;
+        var aliases = config?.Aliases;
 
-        if (config?.Commands?.TryGetValue(name, out var cmd) == true)
-        {
-            return BuildEntry(name, "config", cmd);
-        }
-
-        if (config?.Aliases?.TryGetValue(name, out var aliasTarget) == true)
+        if (TryGetAliasTarget(aliases, name, out var aliasTarget))
         {
             var resolvedName = name;
             var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            while (config.Aliases.TryGetValue(resolvedName, out var target) &&
-                   target is not null &&
+            while (TryGetAliasTarget(aliases, resolvedName, out var target) &&
                    visited.Add(resolvedName))
             {
                 resolvedName = target;
             }
 
-            if (config.Commands?.TryGetValue(resolvedName, out var targetCommand) == true && targetCommand is not null)
+            if (visited.Contains(resolvedName))
             {
-                return BuildEntry(name, "alias", targetCommand);
+                return new CommandEntry(name, "alias", "Alias cycle", 0);
             }
 
-            return new CommandEntry(name, "alias", aliasTarget is null ? "alias" : $"-> {aliasTarget}", 0, null, [], []);
+            if (TryGetCommandConfig(commands, resolvedName, out var targetCommand, out _))
+            {
+                return new CommandEntry(name, "alias", targetCommand.Description, targetCommand.Steps.Count);
+            }
+
+            return new CommandEntry(name, "alias", $"-> {aliasTarget}", 0);
+        }
+
+        if (TryGetCommandConfig(commands, name, out var cmd, out _))
+        {
+            return new CommandEntry(name, "config", cmd.Description, cmd.Steps.Count);
         }
 
         if (BuiltinCommandNames.Contains(name, StringComparer.OrdinalIgnoreCase))
         {
-            return new CommandEntry(name, "builtin", GetBuiltinDescription(name), 0, null, [], []);
+            return new CommandEntry(name, "builtin", GetBuiltinDescription(name), 0);
         }
 
-        return new CommandEntry(name, "runtime", null, 0, null, [], []);
+        return new CommandEntry(name, "runtime", null, 0);
     }
 
-    private static CommandEntry BuildEntry(string name, string source, RepoCommandConfig command)
+    private static bool TryGetAliasTarget(
+        IReadOnlyDictionary<string, string>? aliases,
+        string alias,
+        out string target)
     {
-        var details = new List<string>();
-        if (command.Args is { Count: > 0 })
+        if (aliases is not null)
         {
-            details.AddRange(command.Args.Select(entry =>
-                $"Argument {entry.Key} ({(entry.Value.Required ? "required" : "optional")}): {entry.Value.Description ?? string.Empty}"));
+            foreach (var (name, value) in aliases)
+            {
+                if (string.Equals(name, alias, StringComparison.OrdinalIgnoreCase))
+                {
+                    target = value;
+                    return true;
+                }
+            }
         }
 
-        details.AddRange(command.Options.Select(entry =>
-        {
-            var option = entry.Value;
-            var defaultValue = option.Default is { } value ? $" [default: {value}]" : string.Empty;
-            var allowed = option.Allowed is { Length: > 0 } ? $" [allowed: {string.Join(", ", option.Allowed)}]" : string.Empty;
-            var description = string.IsNullOrWhiteSpace(option.Description) ? string.Empty : $": {option.Description}";
-            return $"--{entry.Key} ({option.Type}){defaultValue}{allowed}{description}";
-        }));
+        target = string.Empty;
+        return false;
+    }
 
-        return new CommandEntry(
-            name,
-            source,
-            command.Description,
-            command.Steps.Count,
-            command.Documentation,
-            details,
-            command.Examples ?? []);
+    private static bool TryGetCommandConfig(
+        IReadOnlyDictionary<string, RepoCommandConfig>? commands,
+        string commandName,
+        out RepoCommandConfig command,
+        out string registeredName)
+    {
+        if (commands is not null)
+        {
+            foreach (var (name, value) in commands)
+            {
+                if (string.Equals(name, commandName, StringComparison.OrdinalIgnoreCase))
+                {
+                    command = value;
+                    registeredName = name;
+                    return true;
+                }
+            }
+        }
+
+        command = null!;
+        registeredName = string.Empty;
+        return false;
     }
 
     private static string? GetBuiltinDescription(string name) => name switch

@@ -54,9 +54,9 @@
   "commands": {
     "restore": {
       "description": "Restore .NET dependencies.",
-      "documentation": "Restores dependencies for the configured .NET solution or project. Set vars.dotnet.solution to target a specific solution; optional restore arguments are supplied through vars.dotnet.restore.extraArgs.",
+      "documentation": "Restores dependencies for the configured .NET solution or project. Invoke the configured policy command with rx run restore; rx restore is reserved for verifying policy sources against the lockfile. Set vars.dotnet.solution to target a specific solution; optional restore arguments are supplied through vars.dotnet.restore.extraArgs.",
       "examples": [
-        "rx restore"
+        "rx run restore"
       ],
       "container": "{{vars.dotnet.container}}",
       "steps": [

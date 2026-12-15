@@ -49,4 +49,5 @@ public sealed record SecretPreflightResult(
     IReadOnlyList<RexoError> Errors,
     IReadOnlyDictionary<string, string> ResolvedValues,
     IReadOnlyDictionary<string, SecretResolutionMetadata> Metadata,
-    IReadOnlyDictionary<string, string> MappedEnvironment);
+    IReadOnlyDictionary<string, string> MappedEnvironment,
+    IReadOnlyDictionary<string, string>? AllResolvedValues = null);

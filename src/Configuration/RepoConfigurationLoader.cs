@@ -330,6 +330,9 @@ public sealed partial class RepoConfigurationLoader
             EnvironmentSpecificSecretNames = environment.Value.Secrets?.Items is { } environmentSecrets
                 ? new HashSet<string>(environmentSecrets.Keys, StringComparer.OrdinalIgnoreCase)
                 : new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            EnvironmentSpecificSecretCollectionNames = environment.Value.Secrets?.Collections is { } environmentCollections
+                ? new HashSet<string>(environmentCollections.Keys, StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase),
             BaseRequiredSecretNames = config.BaseRequiredSecretNames ??
                 new HashSet<string>(
                     config.Secrets?.Items?
@@ -513,6 +516,7 @@ public sealed partial class RepoConfigurationLoader
             Defaults = MergeSecretDefaults(@base.Defaults, child.Defaults),
             Providers = MergeSecretProviders(@base.Providers, child.Providers),
             Items = MergeSecretItems(@base.Items, child.Items),
+            Collections = MergeSecretCollections(@base.Collections, child.Collections),
         };
     }
 
@@ -621,6 +625,22 @@ public sealed partial class RepoConfigurationLoader
             .Where(value => !string.IsNullOrWhiteSpace(value))
             .Distinct(StringComparer.Ordinal)
             .ToList();
+    }
+
+    private static Dictionary<string, RepoSecretCollectionConfig>? MergeSecretCollections(
+        Dictionary<string, RepoSecretCollectionConfig>? @base,
+        Dictionary<string, RepoSecretCollectionConfig>? child)
+    {
+        if (@base is null or { Count: 0 }) return child;
+        if (child is null or { Count: 0 }) return @base;
+
+        var result = new Dictionary<string, RepoSecretCollectionConfig>(@base, StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, childCollection) in child)
+        {
+            result[name] = childCollection;
+        }
+
+        return result;
     }
 
     private static IReadOnlyList<RepoSecretProviderRouteConfig>? MergeSecretRoutes(

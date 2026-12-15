@@ -1364,7 +1364,8 @@ public static class BuiltinCommandRegistration
         }
 
         var items = config.Secrets?.Items;
-        if (items is not { Count: > 0 })
+        var collections = config.Secrets?.Collections;
+        if (items is not { Count: > 0 } && collections is not { Count: > 0 })
         {
             return CommandResult.Ok("secrets doctor", "Secrets doctor:\n  No configured secrets found.");
         }
@@ -1374,41 +1375,53 @@ public static class BuiltinCommandRegistration
         var preflight = await resolver.PreflightRequiredAsync(cancellationToken);
 
         var lines = new List<string> { "Secrets doctor:" };
-        foreach (var (name, definition) in items.OrderBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase))
+        if (items is { Count: > 0 })
         {
-            var required = definition.Required
-                ?? config.Secrets?.Defaults?.Required
-                ?? true;
-            var exposeInTemplates = definition.ExposeInTemplates ?? true;
-
-            var resolved = preflight.Metadata.TryGetValue(name, out var metadata);
-            var provider = resolved
-                ? metadata!.Provider
-                : ResolveSecretProviderDisplay(config, definition);
-            var source = resolved ? metadata!.Source : "none";
-            var status = resolved
-                ? "resolved"
-                : (required ? "missing-required" : "unresolved-optional");
-
-            var details = new List<string>
+            foreach (var (name, definition) in items.OrderBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase))
             {
-                $"provider={provider}",
-                $"required={(required ? "yes" : "no")}",
-                $"templates={(exposeInTemplates ? "yes" : "no")}",
-                $"source={source}",
-            };
+                var required = definition.Required
+                    ?? config.Secrets?.Defaults?.Required
+                    ?? true;
+                var exposeInTemplates = definition.ExposeInTemplates ?? true;
 
-            var mappedEnvironmentNames = resolved && metadata?.Mappings is { Count: > 0 }
-                ? metadata.Mappings
-                : GetMappedEnvironmentNames(definition);
-            if (mappedEnvironmentNames is { Count: > 0 })
-            {
-                details.Add(mappedEnvironmentNames.Count == 1
-                    ? $"mapToEnv={mappedEnvironmentNames[0]}"
-                    : $"mapToEnvs={string.Join(", ", mappedEnvironmentNames)}");
+                var resolved = preflight.Metadata.TryGetValue(name, out var metadata);
+                var provider = resolved
+                    ? metadata!.Provider
+                    : ResolveSecretProviderDisplay(config, definition);
+                var source = resolved ? metadata!.Source : "none";
+                var status = resolved
+                    ? "resolved"
+                    : (required ? "missing-required" : "unresolved-optional");
+
+                var details = new List<string>
+                {
+                    $"provider={provider}",
+                    $"required={(required ? "yes" : "no")}",
+                    $"templates={(exposeInTemplates ? "yes" : "no")}",
+                    $"source={source}",
+                };
+
+                var mappedEnvironmentNames = resolved && metadata?.Mappings is { Count: > 0 }
+                    ? metadata.Mappings
+                    : GetMappedEnvironmentNames(definition);
+                if (mappedEnvironmentNames is { Count: > 0 })
+                {
+                    details.Add(mappedEnvironmentNames.Count == 1
+                        ? $"mapToEnv={mappedEnvironmentNames[0]}"
+                        : $"mapToEnvs={string.Join(", ", mappedEnvironmentNames)}");
+                }
+
+                lines.Add($"  [{(resolved ? "OK" : "WARN")}] {name}: {status} ({string.Join(", ", details)})");
             }
+        }
 
-            lines.Add($"  [{(resolved ? "OK" : "WARN")}] {name}: {status} ({string.Join(", ", details)})");
+        if (collections is { Count: > 0 })
+        {
+            foreach (var (name, collection) in collections.OrderBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                var provider = ResolveCollectionProviderDisplay(collection);
+                lines.Add($"  [COLLECTION] {name}: provider={provider}, required={(collection.Required ?? true ? "yes" : "no")}, templates={(collection.ExposeInTemplates == true ? "yes" : "no")}, mapToEnv={(collection.MapToEnv == true ? "yes" : "no")}");
+            }
         }
 
         if (preflight.Errors.Count > 0)
@@ -1429,7 +1442,7 @@ public static class BuiltinCommandRegistration
             message,
             new Dictionary<string, object?>
             {
-                ["secretsTotal"] = items.Count,
+                ["secretsTotal"] = (items?.Count ?? 0) + (collections?.Count ?? 0),
                 ["resolvedCount"] = preflight.Metadata.Count,
                 ["errorCount"] = preflight.Errors.Count,
             })
@@ -1438,6 +1451,26 @@ public static class BuiltinCommandRegistration
         };
 
         return result;
+    }
+
+    private static string ResolveCollectionProviderDisplay(RepoSecretCollectionConfig collection)
+    {
+        if (!string.IsNullOrWhiteSpace(collection.Provider))
+        {
+            return collection.Provider;
+        }
+
+        if (!string.IsNullOrWhiteSpace(collection.ProviderRef))
+        {
+            return "providerRef:" + collection.ProviderRef;
+        }
+
+        if (collection.ProviderChain is { Count: > 0 })
+        {
+            return "providerChain";
+        }
+
+        return "env";
     }
 
     private static string ResolveSecretProviderDisplay(RepoConfig config, RepoSecretConfig item)

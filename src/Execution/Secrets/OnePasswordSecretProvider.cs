@@ -1,14 +1,99 @@
 namespace Rexo.Execution.Secrets;
 
+using System.Text.Json;
 using Rexo.Core.Abstractions;
 using Rexo.Core.Models;
 
-internal sealed class OnePasswordSecretProvider : ISecretProvider
+internal sealed class OnePasswordSecretProvider : ISecretProvider, ISecretCollectionProvider
 {
     private const string DefaultCommand = "op";
     private const string DefaultSubcommand = "read";
 
     public string Type => "1password";
+
+    public async Task<SecretCollectionResolution> ResolveCollectionAsync(
+        SecretCollectionRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.Selector))
+        {
+            return new(false, Type, "1password", error: "1Password collection resolution requires a selector (Environment ID or name).");
+        }
+
+        var settings = request.Settings ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var command = settings.TryGetValue("command", out var commandValue) && !string.IsNullOrWhiteSpace(commandValue)
+            ? commandValue
+            : DefaultCommand;
+
+        var args = new List<string>
+        {
+            "environment",
+            "secret",
+            "list",
+            request.Selector,
+            "--reveal",
+            "--format=json",
+        };
+        var envOverrides = BuildEnvironmentOverrides(request.Auth);
+        var processResult = await SecretProcessRunner.RunAsync(command, args, envOverrides, cancellationToken);
+        if (!processResult.Success)
+        {
+            if (!string.IsNullOrWhiteSpace(processResult.Error) &&
+                string.Equals(command, DefaultCommand, StringComparison.OrdinalIgnoreCase))
+            {
+                return new(false, Type, ResolveSource(envOverrides), error: "1Password CLI 'op' was not found. Install 1Password CLI 2.43.0 or later.");
+            }
+
+            var safeSummary = ExtractErrorSummary(processResult.Stderr);
+            return new(false, Type, ResolveSource(envOverrides),
+                error: string.IsNullOrWhiteSpace(safeSummary)
+                    ? $"1Password Environment collection failed with exit code {processResult.ExitCode}."
+                    : $"1Password Environment collection failed: {safeSummary}");
+        }
+
+        return ParseEnvironmentJson(processResult.Stdout, ResolveSource(envOverrides));
+    }
+
+    internal static SecretCollectionResolution ParseEnvironmentJson(string json, string source)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Array)
+            {
+                return new(false, "1password", source, error: "1Password Environment response must be a JSON array.");
+            }
+
+            var members = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in root.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object ||
+                    !item.TryGetProperty("name", out var nameElement) ||
+                    nameElement.ValueKind != JsonValueKind.String ||
+                    !item.TryGetProperty("value", out var valueElement) ||
+                    valueElement.ValueKind != JsonValueKind.String)
+                {
+                    return new(false, "1password", source, error: "1Password Environment response contains an invalid secret.");
+                }
+
+                var name = nameElement.GetString();
+                var value = valueElement.GetString();
+                if (string.IsNullOrWhiteSpace(name) ||
+                    value is null ||
+                    !members.TryAdd(name, value))
+                {
+                    return new(false, "1password", source, error: "1Password Environment response contains an invalid or duplicate secret name.");
+                }
+            }
+
+            return new(true, "1password", source, members);
+        }
+        catch (JsonException)
+        {
+            return new(false, "1password", source, error: "1Password Environment response is not valid JSON.");
+        }
+    }
 
     public async Task<SecretResolution> ResolveAsync(SecretRequest request, CancellationToken cancellationToken)
     {

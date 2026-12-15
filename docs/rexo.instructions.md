@@ -224,3 +224,9 @@ receipt and files, and apply all publication gates. See the [provider capability
 
 `rx check` does not build, publish, deploy, or resolve secret values. Use `rx secrets preflight`
 when you need to verify that required secret providers can currently resolve their values.
+
+Secret collections are declared under `secrets.collections`. They supplement `secrets.items`,
+share the flat `{{secrets.NAME}}` namespace, and default to no template exposure and no runtime
+environment mapping. Environment-backed collections require `prefix` or `include`. Collection
+fallback is provider-chain-level and atomic; explicit `secrets.items` entries override collection
+members. 1Password collection resolution requires CLI 2.43.0 or later.

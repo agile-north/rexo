@@ -115,6 +115,37 @@ The selected environment is available to templates as `{{environment.name}}`,
 `{{environment.branchSource}}`, `{{environment.matchedPattern}}`,
 `{{environment.isExplicit}}`, and `{{environment.isResolved}}`.
 
+## Environment-specific secret collections
+
+Execution environments may replace repository secret collections by collection name:
+
+```yaml
+environments:
+  development:
+    secrets:
+      collections:
+        application:
+          provider: 1password
+          selector: "<development-environment-id>"
+          mapToEnv: true
+  production:
+    secrets:
+      collections:
+        application:
+          provider: env
+          prefix: PROD_
+          stripPrefix: true
+          mapToEnv: true
+
+commands:
+  deploy:
+    requiresEnvironment: true
+    usesEnvironment: true
+    requiredSecrets: [DATABASE_PASSWORD, API_KEY]
+```
+
+Environment collections are only activated for commands with `usesEnvironment: true`. Environment-independent commands do not retrieve deployment credentials. A same-name environment collection replaces the repository collection instead of merging provider routes or selectors. Explicit `secrets.items` entries remain the highest-precedence override.
+
 ## Use the same config in GitHub Actions and Azure Pipelines
 
 The repository config below selects staging for `feature/**` branches and production for

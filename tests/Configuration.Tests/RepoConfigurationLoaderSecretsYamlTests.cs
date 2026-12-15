@@ -6,6 +6,55 @@ using Rexo.Configuration;
 public sealed class RepoConfigurationLoaderSecretsYamlTests
 {
     [Fact]
+    public async Task LoadAsyncParsesSecretCollectionsInYaml()
+    {
+        var dir = Path.Join(Path.GetTempPath(), $"rexo-yaml-collections-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        var configPath = Path.Join(dir, "rexo.yml");
+        await File.WriteAllTextAsync(
+            configPath,
+            """
+            $schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
+            schemaVersion: "1.0"
+            name: yaml-collections-sample
+            aliases: {}
+            secrets:
+              collections:
+                application:
+                  provider: 1password
+                  selector: "<environment-id>"
+                  prefix: APP_
+                  stripPrefix: true
+                  include: [APP_DATABASE_PASSWORD]
+                  exclude: [APP_DATABASE_USERNAME]
+                  required: false
+                  mapToEnv: true
+                  exposeInTemplates: true
+            """);
+
+        try
+        {
+            var config = await RepoConfigurationLoader.LoadAsync(configPath, CancellationToken.None);
+            var collection = config.Secrets?.Collections?["application"];
+
+            Assert.NotNull(collection);
+            Assert.Equal("1password", collection!.Provider);
+            Assert.Equal("<environment-id>", collection.Selector);
+            Assert.True(collection.StripPrefix);
+            Assert.True(collection.MapToEnv);
+            Assert.True(collection.ExposeInTemplates);
+            Assert.Equal(["APP_DATABASE_PASSWORD"], collection.Include);
+            Assert.Equal(["APP_DATABASE_USERNAME"], collection.Exclude);
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+    }
+    [Fact]
     public async Task LoadAsyncParsesYamlSecretsContract()
     {
         var originalOverlay = Environment.GetEnvironmentVariable("REXO_OVERLAY");

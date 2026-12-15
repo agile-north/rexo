@@ -9,6 +9,11 @@ public sealed class SecretProviderRegistry
     public static SecretProviderRegistry CreateDefault()
     {
         var registry = new SecretProviderRegistry();
+        registry.Register(new EnvironmentSecretCollectionProvider("env"));
+        registry.Register(new EnvironmentSecretCollectionProvider("github-actions"));
+        registry.Register(new EnvironmentSecretCollectionProvider("azure-devops"));
+        registry.Register(new EnvironmentSecretCollectionProvider("gitlab-ci"));
+        registry.Register(new EnvironmentSecretCollectionProvider("gitlab"));
         registry.Register(new ExecSecretProvider());
         registry.Register(new OnePasswordSecretProvider());
         registry.Register(new GitLabSecretProvider());

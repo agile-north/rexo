@@ -100,7 +100,8 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
         CancellationToken cancellationToken)
     {
         var command = _templateRenderer.Render(run, context);
-        var runtimeSecrets = context.ResolvedSecrets.Values
+        var runtimeSecrets = context.SecretMaskingValues.Values
+            .Concat(context.ResolvedSecrets.Values)
             .Concat(context.MappedSecretEnvironment.Values);
         var secrets = new HashSet<string>(SecretMasker.CollectSecretValues(runtimeSecrets), StringComparer.Ordinal);
         ShellRunResult shellResult;

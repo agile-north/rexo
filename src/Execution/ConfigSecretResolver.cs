@@ -16,6 +16,9 @@ internal sealed class ConfigSecretResolver : ISecretResolver
     private readonly Dictionary<string, string> _resolvedValues = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, SecretResolutionMetadata> _metadata = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _mappedEnvironment = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _collectionValues = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _allResolvedValues = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, SecretCollectionResolution> _collectionCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly CiInfo _ciInfo;
 
     private readonly record struct SecretRouteSelection(RepoSecretProviderRouteConfig Route, bool IsImplicitEnvironmentFallback);
@@ -59,21 +62,35 @@ internal sealed class ConfigSecretResolver : ISecretResolver
         IReadOnlySet<string> deferredEnvironmentNames,
         IReadOnlyCollection<string> optionalNames,
         CancellationToken cancellationToken)
+        => await PreflightRequiredAsync(
+            requiredNames,
+            deferredEnvironmentNames,
+            optionalNames,
+            activateEnvironmentCollections: true,
+            cancellationToken);
+
+    public async Task<SecretPreflightResult> PreflightRequiredAsync(
+        IReadOnlyCollection<string> requiredNames,
+        IReadOnlySet<string> deferredEnvironmentNames,
+        IReadOnlyCollection<string> optionalNames,
+        bool activateEnvironmentCollections,
+        CancellationToken cancellationToken)
     {
         var errors = new List<RexoError>();
         var items = _config.Secrets?.Items;
         var requiredNameSet = new HashSet<string>(requiredNames, StringComparer.OrdinalIgnoreCase);
+        await ResolveCollectionsAsync(requiredNameSet, activateEnvironmentCollections, errors, cancellationToken);
         var optionalNameSet = new HashSet<string>(optionalNames, StringComparer.OrdinalIgnoreCase);
         foreach (var requiredName in requiredNameSet)
         {
-            if (items is null || !items.ContainsKey(requiredName))
+            if ((items is null || !items.ContainsKey(requiredName)) && !_collectionValues.ContainsKey(requiredName))
             {
                 errors.Add(new RexoError(
                     ErrorCodes.SecretResolutionFailed,
-                    $"Required secret '{requiredName}' is not defined.")
+                    $"Required secret '{requiredName}' is not defined by an individual secret or collection.")
                 {
-                    Source = $"secrets.items.{requiredName}",
-                    SuggestedFix = "Declare this logical secret under secrets.items or remove it from the command's requiredSecrets.",
+                    Source = $"secrets.collections/{requiredName}",
+                    SuggestedFix = "Declare this logical secret under secrets.items, configure an applicable collection, or remove it from requiredSecrets.",
                 });
             }
         }
@@ -85,7 +102,8 @@ internal sealed class ConfigSecretResolver : ISecretResolver
                 errors,
                 _resolvedValues,
                 _metadata,
-                _mappedEnvironment);
+                _mappedEnvironment,
+                _allResolvedValues);
         }
 
         foreach (var (name, definition) in items)
@@ -128,11 +146,17 @@ internal sealed class ConfigSecretResolver : ISecretResolver
             errors,
             _resolvedValues,
             _metadata,
-            _mappedEnvironment);
+            _mappedEnvironment,
+            _allResolvedValues);
     }
 
     public async Task<string?> GetSecretValueAsync(string name, CancellationToken cancellationToken)
     {
+        if (_collectionValues.TryGetValue(name, out var collectionValue))
+        {
+            return collectionValue;
+        }
+
         if (_resolvedValues.TryGetValue(name, out var value))
         {
             return value;
@@ -178,6 +202,10 @@ internal sealed class ConfigSecretResolver : ISecretResolver
         {
             var mappedEnvironmentNames = GetMappedEnvironmentNames(item);
             var exposeInTemplates = item.ExposeInTemplates ?? true;
+            if (result.Value is not null)
+            {
+                _allResolvedValues[name] = result.Value;
+            }
             if (exposeInTemplates && result.Value is not null)
             {
                 _resolvedValues[name] = result.Value;
@@ -225,6 +253,444 @@ internal sealed class ConfigSecretResolver : ISecretResolver
             .Where(mappedName => !string.IsNullOrWhiteSpace(mappedName))
             .Distinct(StringComparer.Ordinal)
             .ToList();
+    }
+
+    private async Task ResolveCollectionsAsync(
+        IReadOnlySet<string> requiredNameSet,
+        bool activateEnvironmentCollections,
+        ICollection<RexoError> errors,
+        CancellationToken cancellationToken)
+    {
+        if (_config.Secrets?.Collections is not { Count: > 0 } collections)
+        {
+            return;
+        }
+
+        var environmentNames = _config.EnvironmentSpecificSecretCollectionNames
+            ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var itemNames = _config.Secrets.Items?.Keys
+            ?? Enumerable.Empty<string>();
+        var explicitItems = new HashSet<string>(itemNames, StringComparer.OrdinalIgnoreCase);
+        var order = collections
+            .Where(pair => !environmentNames.Contains(pair.Key) || activateEnvironmentCollections)
+            .OrderBy(pair => environmentNames.Contains(pair.Key) ? 0 : 1)
+            .ThenBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (collectionName, collection) in order)
+        {
+            var isRequired = collection.Required ?? true;
+            var hasRelevantConsumer = (collection.MapToEnv == true)
+                || (collection.ExposeInTemplates == true)
+                || collection.Include is { Count: > 0 }
+                && collection.Include.Any(requiredNameSet.Contains);
+
+            if (!isRequired && !hasRelevantConsumer)
+            {
+                continue;
+            }
+
+            var result = await ResolveCollectionCandidateAsync(collectionName, collection, cancellationToken);
+            if (!result.Success)
+            {
+                if (isRequired)
+                {
+                    errors.Add(new RexoError(ErrorCodes.SecretResolutionFailed,
+                        $"Required secret collection '{collectionName}' could not be resolved: {result.Error ?? "provider resolution failed."}")
+                    {
+                        Source = $"secrets.collections.{collectionName}",
+                        SuggestedFix = "Check the provider, authentication, selector and collection fallback configuration.",
+                    });
+                }
+                continue;
+            }
+
+            var prefix = result.Prefix ?? collection.Prefix;
+            var stripPrefix = result.StripPrefix || collection.StripPrefix == true;
+            var includes = result.Include ?? collection.Include;
+            var excludes = result.Exclude ?? collection.Exclude;
+            var transformed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var (sourceName, sourceValue) in result.Members!)
+            {
+                if (!PassesCollectionFilters(sourceName, prefix, includes, excludes))
+                {
+                    continue;
+                }
+
+                var logicalName = stripPrefix && !string.IsNullOrEmpty(prefix)
+                    ? sourceName[prefix.Length..]
+                    : sourceName;
+                if (string.IsNullOrWhiteSpace(logicalName) ||
+                    !TryNormalizeCollectionName(logicalName, collection.MapToEnv == true, out var safeName))
+                {
+                    errors.Add(new RexoError(ErrorCodes.SecretResolutionFailed,
+                        $"Secret collection '{collectionName}' returned an invalid logical secret name.")
+                    {
+                        Source = $"secrets.collections.{collectionName}",
+                        SuggestedFix = "Use a valid environment-compatible name or adjust prefix, stripPrefix and include settings.",
+                    });
+                    continue;
+                }
+
+                if (explicitItems.Contains(safeName))
+                {
+                    continue;
+                }
+
+                if (sourceValue is null ||
+                    string.IsNullOrWhiteSpace(sourceValue))
+                {
+                    if (isRequired || includes?.Contains(sourceName, StringComparer.OrdinalIgnoreCase) == true)
+                    {
+                        errors.Add(new RexoError(ErrorCodes.SecretResolutionFailed,
+                            $"Secret collection '{collectionName}' returned a missing value for '{sourceName}'.")
+                        {
+                            Source = $"secrets.collections.{collectionName}.{sourceName}",
+                            SuggestedFix = "Provide a non-empty member value or mark the collection optional.",
+                        });
+                    }
+                    continue;
+                }
+
+                var resolvedValue = sourceValue;
+                if (LooksLikeOnePasswordSelector(sourceValue))
+                {
+                    var implicitRef = ResolveImplicitOnePasswordProviderRef();
+                    var item = new RepoSecretConfig
+                    {
+                        Provider = "1password",
+                        ProviderRef = implicitRef,
+                        Selector = sourceValue,
+                        Required = true,
+                    };
+                    var providerResolution = await ResolveFromProviderAsync(
+                        safeName,
+                        item,
+                        "1password",
+                        SecretCachePolicy.Disabled,
+                        cancellationToken,
+                        providerRefOverride: implicitRef,
+                        selectorOverride: sourceValue);
+                    if (!providerResolution.Success)
+                    {
+                        errors.Add(new RexoError(ErrorCodes.SecretResolutionFailed,
+                            $"Secret collection '{collectionName}' could not resolve an implicit 1Password reference for '{sourceName}'.")
+                        {
+                            Source = $"secrets.collections.{collectionName}.{sourceName}",
+                            SuggestedFix = "Check 1Password authentication and the member secret reference.",
+                        });
+                        continue;
+                    }
+                    resolvedValue = providerResolution.Value!;
+                }
+
+                if (!transformed.TryAdd(safeName, resolvedValue))
+                {
+                    errors.Add(new RexoError(ErrorCodes.SecretResolutionFailed,
+                        $"Secret collection '{collectionName}' returned duplicate logical secret name '{safeName}'.")
+                    {
+                        Source = $"secrets.collections.{collectionName}",
+                        SuggestedFix = "Remove duplicate names or adjust prefix and inclusion settings.",
+                    });
+                }
+            }
+
+            if (includes is { Count: > 0 })
+            {
+                foreach (var includedSourceName in includes)
+                {
+                    var isExcluded = excludes?.Contains(includedSourceName, StringComparer.OrdinalIgnoreCase) == true;
+                    if (isExcluded)
+                    {
+                        continue;
+                    }
+
+                    var includedLogicalName = stripPrefix && !string.IsNullOrWhiteSpace(prefix)
+                        ? includedSourceName[prefix.Length..]
+                        : includedSourceName;
+                    if (!result.Members!.ContainsKey(includedSourceName) &&
+                        !explicitItems.Contains(includedLogicalName))
+                    {
+                        errors.Add(new RexoError(ErrorCodes.SecretResolutionFailed,
+                            $"Required member '{includedSourceName}' is missing from secret collection '{collectionName}'.")
+                        {
+                            Source = $"secrets.collections.{collectionName}",
+                            SuggestedFix = "Add the member to the provider source or remove it from include.",
+                        });
+                    }
+                }
+            }
+
+            if (transformed.Count == 0 && isRequired)
+            {
+                var allMembersExplicitlyOverridden = result.Members.Keys
+                    .Select(sourceName => stripPrefix && !string.IsNullOrWhiteSpace(prefix)
+                        ? sourceName[prefix.Length..]
+                        : sourceName)
+                    .Any(explicitItems.Contains);
+                if (!allMembersExplicitlyOverridden)
+                {
+                    errors.Add(new RexoError(ErrorCodes.SecretResolutionFailed,
+                        $"Required secret collection '{collectionName}' resolved no usable members.")
+                    {
+                        Source = $"secrets.collections.{collectionName}",
+                        SuggestedFix = "Adjust collection filters or provider selector.",
+                    });
+                }
+            }
+
+            foreach (var (logicalName, value) in transformed)
+            {
+                if (_collectionValues.TryGetValue(logicalName, out var existing))
+                {
+                    errors.Add(new RexoError(ErrorCodes.SecretResolutionFailed,
+                        $"Secret collection member '{logicalName}' is provided by more than one collection.")
+                    {
+                        Source = $"secrets.collections.{collectionName}",
+                        SuggestedFix = "Rename or exclude one conflicting member.",
+                    });
+                    continue;
+                }
+
+                _collectionValues[logicalName] = value;
+                _allResolvedValues[logicalName] = value;
+                if (collection.ExposeInTemplates == true)
+                {
+                    _resolvedValues[logicalName] = value;
+                }
+                if (collection.MapToEnv == true)
+                {
+                    if (_mappedEnvironment.TryGetValue(logicalName, out _))
+                    {
+                        errors.Add(new RexoError(ErrorCodes.SecretResolutionFailed,
+                            $"Runtime environment mapping '{logicalName}' conflicts between collection sources.")
+                        {
+                            Source = $"secrets.collections.{collectionName}",
+                            SuggestedFix = "Remove the conflicting collection member or explicit runtime mapping.",
+                        });
+                        continue;
+                    }
+                    _mappedEnvironment[logicalName] = value;
+                }
+                _metadata[logicalName] = new SecretResolutionMetadata(
+                    result.Provider,
+                    result.Source,
+                    isRequired,
+                    false,
+                    collection.MapToEnv == true ? [logicalName] : []);
+            }
+
+        }
+    }
+
+    private async Task<SecretCollectionResolution> ResolveCollectionCandidateAsync(
+        string collectionName,
+        RepoSecretCollectionConfig collection,
+        CancellationToken cancellationToken)
+    {
+        var candidates = new List<RepoSecretProviderRouteConfig>();
+        if (!string.IsNullOrWhiteSpace(collection.Provider) || !string.IsNullOrWhiteSpace(collection.ProviderRef))
+        {
+            candidates.Add(new RepoSecretProviderRouteConfig
+            {
+                Provider = collection.Provider,
+                ProviderRef = collection.ProviderRef,
+                Selector = collection.Selector,
+                Prefix = collection.Prefix,
+                StripPrefix = collection.StripPrefix,
+                Include = collection.Include,
+                Exclude = collection.Exclude,
+                Settings = collection.Settings,
+            });
+        }
+        else if (collection.ProviderChain is { Count: > 0 })
+        {
+            candidates.AddRange(collection.ProviderChain);
+        }
+        else
+        {
+            var defaults = _config.Secrets?.Defaults;
+            if (defaults?.ProviderChain is { Count: > 0 } defaultChain)
+            {
+                candidates.AddRange(defaultChain);
+            }
+            else
+            {
+                candidates.Add(new RepoSecretProviderRouteConfig
+                {
+                    Provider = !string.IsNullOrWhiteSpace(defaults?.Provider) ? defaults.Provider : "env",
+                    Selector = collection.Selector,
+                });
+            }
+        }
+
+        SecretCollectionResolution? firstFailure = null;
+        foreach (var route in candidates)
+        {
+            if (!IsCandidateApplicable(route.Runtime))
+            {
+                continue;
+            }
+
+            var providerType = ResolveCollectionCandidateProviderType(route);
+            if (string.IsNullOrWhiteSpace(providerType))
+            {
+                firstFailure ??= new(false, route.ProviderRef ?? "unknown", "none",
+                    error: $"Secret provider reference '{route.ProviderRef}' could not be resolved.");
+                if (collection.StopOnFirstError == true || _config.Secrets?.Defaults?.StopOnFirstError == true)
+                {
+                    break;
+                }
+                continue;
+            }
+
+            if (IsEnvironmentBackedCollectionProvider(providerType))
+            {
+                var effectivePrefix = route.Prefix ?? collection.Prefix;
+                var effectiveInclude = route.Include ?? collection.Include;
+                if (string.IsNullOrWhiteSpace(effectivePrefix) &&
+                    effectiveInclude is not { Count: > 0 })
+                {
+                    return new(false, providerType, "none",
+                        error: $"Environment-backed collection '{collectionName}' requires a prefix or include list.");
+                }
+            }
+
+            if (!_providers.TryResolve(providerType, out var provider) ||
+                provider is not ISecretCollectionProvider collectionProvider)
+            {
+                firstFailure ??= new(false, providerType, "none",
+                    error: $"Secret provider '{providerType}' does not support collections.");
+                if (collection.StopOnFirstError == true || _config.Secrets?.Defaults?.StopOnFirstError == true)
+                {
+                    break;
+                }
+                continue;
+            }
+
+            RepoSecretProviderConfig? providerConfig = null;
+            if (!string.IsNullOrWhiteSpace(route.ProviderRef) &&
+                _config.Secrets?.Providers is { Count: > 0 } providerDefinitions &&
+                providerDefinitions.TryGetValue(route.ProviderRef, out var namedProvider))
+            {
+                providerConfig = namedProvider;
+            }
+
+            var settings = MergeProviderSettings(providerConfig?.Settings, route.Settings)
+                ?? MergeProviderSettings(null, collection.Settings);
+            var request = new SecretCollectionRequest(
+                collectionName,
+                providerType,
+                route.ProviderRef,
+                route.Selector ?? collection.Selector,
+                Auth: providerConfig?.Auth,
+                Settings: settings,
+                FileEnvironment: _fileEnvironment,
+                Prefix: route.Prefix ?? collection.Prefix,
+                Include: route.Include ?? collection.Include,
+                Exclude: route.Exclude ?? collection.Exclude);
+
+            var candidate = await collectionProvider.ResolveCollectionAsync(request, cancellationToken);
+            if (candidate.Success)
+            {
+                return new SecretCollectionResolution(
+                    true,
+                    candidate.Provider,
+                    candidate.Source,
+                    candidate.Members,
+                    candidate.Error,
+                    route.Prefix ?? collection.Prefix,
+                    route.StripPrefix ?? collection.StripPrefix ?? false,
+                    route.Include ?? collection.Include,
+                    route.Exclude ?? collection.Exclude);
+            }
+
+            firstFailure ??= candidate;
+            if (collection.StopOnFirstError == true || _config.Secrets?.Defaults?.StopOnFirstError == true)
+            {
+                break;
+            }
+        }
+
+        return firstFailure ?? new(false, "unknown", "none",
+            error: $"Secret collection '{collectionName}' could not be resolved from an applicable provider.");
+    }
+
+    private static bool IsEnvironmentBackedCollectionProvider(string providerType) =>
+        providerType.Equals("env", StringComparison.OrdinalIgnoreCase)
+        || providerType.Equals("github-actions", StringComparison.OrdinalIgnoreCase)
+        || providerType.Equals("azure-devops", StringComparison.OrdinalIgnoreCase)
+        || providerType.Equals("gitlab-ci", StringComparison.OrdinalIgnoreCase)
+        || providerType.Equals("gitlab", StringComparison.OrdinalIgnoreCase);
+
+    private string? ResolveCollectionCandidateProviderType(RepoSecretProviderRouteConfig route)
+    {
+        if (!string.IsNullOrWhiteSpace(route.Provider))
+        {
+            return route.Provider;
+        }
+
+        if (!string.IsNullOrWhiteSpace(route.ProviderRef) &&
+            _config.Secrets?.Providers is { Count: > 0 } providers &&
+            providers.TryGetValue(route.ProviderRef, out var provider))
+        {
+            return provider.Type;
+        }
+
+        return null;
+    }
+
+    private static bool PassesCollectionFilters(
+        string sourceName,
+        string? prefix,
+        IReadOnlyList<string>? include,
+        IReadOnlyList<string>? exclude)
+    {
+        if (!string.IsNullOrEmpty(prefix) &&
+            !sourceName.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        if (exclude?.Contains(sourceName, StringComparer.OrdinalIgnoreCase) == true)
+        {
+            return false;
+        }
+        return include is not { Count: > 0 } ||
+            include.Contains(sourceName, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static bool TryNormalizeCollectionName(
+        string name,
+        bool requiresEnvironmentName,
+        out string logicalName)
+    {
+        logicalName = name;
+        if (string.IsNullOrWhiteSpace(name) ||
+            name.StartsWith("REXO_", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("REXO", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!requiresEnvironmentName)
+        {
+            return true;
+        }
+
+        if (char.IsDigit(name[0]))
+        {
+            return false;
+        }
+
+        foreach (var c in name)
+        {
+            if (!(char.IsLetter(c) || c == '_' || char.IsDigit(c)))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private async Task<SecretResolution> ResolveFromCandidateChainAsync(

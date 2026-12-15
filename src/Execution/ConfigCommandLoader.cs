@@ -295,6 +295,7 @@ public sealed class ConfigCommandLoader
                 Options = BuildOptionsWithDefaults(invocation.Options, normalizedCommandConfig),
                 FileEnvironment = fileEnvironment,
                 ResolvedSecrets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+                SecretMaskingValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
                 SecretMetadata = new Dictionary<string, SecretResolutionMetadata>(StringComparer.OrdinalIgnoreCase),
                 MappedSecretEnvironment = new Dictionary<string, string>(StringComparer.Ordinal),
                 CiVariablePrefix = ciVariablePrefix,
@@ -384,6 +385,7 @@ public sealed class ConfigCommandLoader
                 requiredSecrets,
                 deferredEnvironmentSecretNames,
                 optionalEnvironmentSecretsToPreflight,
+                commandConfig.UsesEnvironment == true,
                 cancellationToken);
             if (!secretPreflight.Success)
             {
@@ -408,6 +410,9 @@ public sealed class ConfigCommandLoader
             context = context with
             {
                 ResolvedSecrets = new Dictionary<string, string>(secretPreflight.ResolvedValues, StringComparer.OrdinalIgnoreCase),
+                SecretMaskingValues = new Dictionary<string, string>(
+                    secretPreflight.AllResolvedValues ?? secretPreflight.ResolvedValues,
+                    StringComparer.OrdinalIgnoreCase),
                 SecretMetadata = new Dictionary<string, SecretResolutionMetadata>(secretPreflight.Metadata, StringComparer.OrdinalIgnoreCase),
                 MappedSecretEnvironment = new Dictionary<string, string>(secretPreflight.MappedEnvironment, StringComparer.Ordinal),
             };

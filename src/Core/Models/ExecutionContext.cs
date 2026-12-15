@@ -30,6 +30,10 @@ public sealed record ExecutionContext(
     public IReadOnlyDictionary<string, string?> Options { get; init; } = new Dictionary<string, string?>();
     public IReadOnlyDictionary<string, string> FileEnvironment { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
     public IReadOnlyDictionary<string, string> ResolvedSecrets { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>All internally resolved secrets, including members hidden from templates.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyDictionary<string, string> SecretMaskingValues { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyDictionary<string, SecretResolutionMetadata> SecretMetadata { get; init; } = new Dictionary<string, SecretResolutionMetadata>(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyDictionary<string, string> MappedSecretEnvironment { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
     public string CiVariablePrefix { get; init; } = "REXO_";

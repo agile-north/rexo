@@ -6,13 +6,18 @@ using System.Text.Json;
 using Rexo.Core.Abstractions;
 using Rexo.Core.Models;
 
-internal sealed class GitLabSecretProvider : ISecretProvider
+internal sealed class GitLabSecretProvider : ISecretProvider, ISecretCollectionProvider
 {
     private static readonly HttpClient HttpClient = new();
     private static readonly string[] DefaultTokenPrecedence = ["token", "tokenEnv", "ciJobToken", "gitlabToken"];
     private static readonly string[] DefaultOidcPrecedence = ["oidcToken", "oidcTokenEnv", "ciJobJwtV2", "ciJobJwt"];
 
     public string Type => "gitlab";
+
+    public Task<SecretCollectionResolution> ResolveCollectionAsync(
+        SecretCollectionRequest request,
+        CancellationToken cancellationToken) =>
+        new EnvironmentSecretCollectionProvider(Type).ResolveCollectionAsync(request, cancellationToken);
 
     public async Task<SecretResolution> ResolveAsync(SecretRequest request, CancellationToken cancellationToken)
     {

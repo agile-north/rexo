@@ -3,9 +3,14 @@ namespace Rexo.Execution.Secrets;
 using Rexo.Core.Abstractions;
 using Rexo.Core.Models;
 
-internal sealed class GitHubActionsSecretProvider : ISecretProvider
+internal sealed class GitHubActionsSecretProvider : ISecretProvider, ISecretCollectionProvider
 {
     public string Type => "github-actions";
+
+    public Task<SecretCollectionResolution> ResolveCollectionAsync(
+        SecretCollectionRequest request,
+        CancellationToken cancellationToken) =>
+        new EnvironmentSecretCollectionProvider(Type).ResolveCollectionAsync(request, cancellationToken);
 
     public Task<SecretResolution> ResolveAsync(SecretRequest request, CancellationToken cancellationToken)
     {

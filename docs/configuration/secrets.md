@@ -219,6 +219,114 @@ Set `stopOnFirstError: true` when you want the first provider failure to stop re
 
 Both `fallbackToEnvironment` and `stopOnFirstError` can be set at `secrets.defaults` or on an individual secret item. Item values override defaults.
 
+## Secret collections
+
+Collections retrieve multiple named secrets through an existing provider. Members share the same logical namespace as `secrets.items`; they do not require collection-name prefixes in templates or environment mappings.
+
+```yaml
+secrets:
+  collections:
+    application:
+      provider: 1password
+      selector: "<environment-id>"
+      mapToEnv: true
+```
+
+Collection exposure is opt-in. `mapToEnv: true` maps every imported member to its same-name runtime variable. `exposeInTemplates: true` makes the member available as `{{secrets.NAME}}`. Neither setting enables the other.
+
+Environment collections require a prefix or explicit include list, preventing accidental import of the entire process environment:
+
+```yaml
+secrets:
+  collections:
+    application:
+      prefix: APP_
+      stripPrefix: true
+      mapToEnv: true
+    publishing:
+      include: [NUGET_API_KEY, DOCKER_LOGIN_USERNAME, DOCKER_LOGIN_PASSWORD]
+      mapToEnv: true
+```
+
+Use `exclude` to remove names and `stripPrefix: true` to remove a matching prefix after filtering. Include/required semantics require every requested, non-excluded member to exist. Collections are `required: true` by default; set `required: false` for an optional source.
+
+Explicit `secrets.items.<name>` entries take precedence over collection members. Collections at the same precedence cannot provide the same logical name; collisions fail instead of selecting a provider by declaration order.
+
+### Provider chains
+
+Collections use the same runtime-aware provider routes as individual secrets:
+
+```yaml
+secrets:
+  collections:
+    publishing:
+      providerChain:
+        - provider: 1password
+          selector: "<publishing-environment-id>"
+          runtime: local
+        - provider: env
+          runtime: ci
+      include: [NUGET_API_KEY, DOCKER_LOGIN_USERNAME, DOCKER_LOGIN_PASSWORD]
+      mapToEnv: true
+```
+
+Fallback is collection-level and atomic: Rexo discards an incomplete candidate rather than combining members from different providers. A collection never implicitly falls back to unrelated ambient environment variables.
+
+### Environment-backed providers
+
+`env`, `github-actions`, `azure-devops`, `gitlab-ci`, and `gitlab` env mode implement environment-backed collection resolution. Resolution uses process environment values first, then non-empty file-backed environment values. `prefix` or `include` is mandatory for these providers.
+
+### 1Password Developer Environments
+
+1Password collection resolution requires 1Password CLI 2.43.0 or later and uses:
+
+```text
+op environment secret list <environment-id-or-name> --reveal --format=json
+```
+
+Environment IDs are recommended because names are not unique. Supported authentication is ambient 1Password desktop authentication or `OP_SERVICE_ACCOUNT_TOKEN`/`auth.serviceAccountToken`; configure a service account for headless CI.
+
+```yaml
+secrets:
+  providers:
+    op:
+      type: 1password
+      auth:
+        serviceAccountTokenEnv: OP_SERVICE_ACCOUNT_TOKEN
+  collections:
+    application:
+      providerRef: op
+      selector: "<environment-id>"
+      mapToEnv: true
+```
+
+The CLI is captured privately, every member is masked, and provider output is never printed.
+
+### Exec collections
+
+The `exec` provider can return a flat JSON object of string members:
+
+```jsonc
+{
+  "secrets": {
+    "collections": {
+      "application": {
+        "provider": "exec",
+        "selector": "secret/my-application",
+        "settings": {
+          "command": "vault",
+          "args": ["kv", "get", "-format=json", "{selector}"],
+          "valuePath": "data.data"
+        },
+        "mapToEnv": true
+      }
+    }
+  }
+}
+```
+
+Nested JSON is supported through `valuePath`. Root objects and selected nested objects must contain only string-valued, uniquely named members. Invalid JSON, non-string values, duplicate names, non-zero exits and malformed paths fail closed.
+
 If you want one secret name to use 1Password locally and env in CI, prefer a runtime-aware provider chain rather than a single global 1Password default.
 
 ## Required and optional behavior

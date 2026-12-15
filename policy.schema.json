@@ -914,7 +914,12 @@
         "runtime": {
           "type": "string",
           "description": "Runtime filter for the candidate. Use local, ci, or a CI provider name such as github-actions."
-        }
+        },
+        "prefix": { "type": "string", "minLength": 1 },
+        "stripPrefix": { "type": "boolean" },
+        "include": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "exclude": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "settings": { "type": "object", "additionalProperties": true }
       }
     },
     "secretItemConfig": {
@@ -982,6 +987,28 @@
         }
       }
     },
+    "secretCollectionConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "providerRef": { "type": "string" },
+        "provider": { "type": "string" },
+        "providerChain": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/secretProviderRouteConfig" }
+        },
+        "selector": { "type": "string", "minLength": 1 },
+        "prefix": { "type": "string", "minLength": 1 },
+        "stripPrefix": { "type": "boolean", "default": false },
+        "include": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "exclude": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "required": { "type": "boolean", "default": true },
+        "mapToEnv": { "type": "boolean", "default": false },
+        "exposeInTemplates": { "type": "boolean", "default": false },
+        "stopOnFirstError": { "type": "boolean" },
+        "settings": { "type": "object", "additionalProperties": true }
+      }
+    },
     "secretsConfig": {
       "type": "object",
       "additionalProperties": false,
@@ -1001,6 +1028,12 @@
           "description": "Named secret entries exposed as {{secrets.<name>}}.",
           "additionalProperties": {
             "$ref": "#/$defs/secretItemConfig"
+          }
+        },
+        "collections": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/secretCollectionConfig"
           }
         }
       }

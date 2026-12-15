@@ -31,6 +31,13 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
     private readonly CiInfo _ciInfo;
     private bool _activateEnvironmentCollections = true;
 
+    private enum CollectionRequiredMemberOwnership
+    {
+        None,
+        Potential,
+        Known,
+    }
+
     private readonly record struct SecretRouteSelection(RepoSecretProviderRouteConfig Route, bool IsImplicitEnvironmentFallback);
 
     public ConfigSecretResolver(
@@ -463,7 +470,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 .Where(secretName =>
                     GetSecretItem(secretName) is null &&
                     !_collectionValues.ContainsKey(secretName) &&
-                    CollectionOwnsRequiredMember(collection, secretName))
+                    CollectionOwnsRequiredMember(name, collection, secretName))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var result = await ResolveCollectionCandidateAsync(name, collection, requiredMembers, cancellationToken);
             if (!result.Success)
@@ -481,7 +488,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 else if (neededByCommand)
                 {
                     var requiredNames = requiredNameSet
-                        .Where(secretName => CollectionOwnsRequiredMember(collection, secretName))
+                        .Where(secretName => CollectionOwnsRequiredMember(name, collection, secretName))
                         .ToArray();
                     optionalFailures.Add((
                         name,
@@ -2024,6 +2031,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
     }
 
     private bool CollectionOwnsRequiredMember(
+        string collectionName,
         RepoSecretCollectionConfig collection,
         string logicalName)
     {
@@ -2032,6 +2040,44 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             return false;
         }
 
+        var knownOwners = new List<string>();
+        var potentialOwners = new List<string>();
+        if (_config.Secrets?.Collections is not { Count: > 0 } collections)
+        {
+            return false;
+        }
+
+        foreach (var (candidateName, candidateCollection) in collections)
+        {
+            var ownership = GetCollectionRequiredMemberOwnership(
+                candidateCollection,
+                logicalName);
+            if (ownership == CollectionRequiredMemberOwnership.Known)
+            {
+                knownOwners.Add(candidateName);
+            }
+            else if (ownership == CollectionRequiredMemberOwnership.Potential)
+            {
+                potentialOwners.Add(candidateName);
+            }
+        }
+
+        if (knownOwners.Count > 0)
+        {
+            return knownOwners.Count == 1 &&
+                knownOwners.Any(name => name.Equals(collectionName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return potentialOwners.Count == 1 &&
+            potentialOwners.Any(name => name.Equals(collectionName, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private CollectionRequiredMemberOwnership GetCollectionRequiredMemberOwnership(
+        RepoSecretCollectionConfig collection,
+        string logicalName)
+    {
+        var known = false;
+        var potential = false;
         foreach (var route in BuildCollectionCandidates(collection))
         {
             if (!IsCandidateApplicable(route.Runtime))
@@ -2054,28 +2100,32 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
 
             if (include is { Count: > 0 })
             {
-                if (include.Any(sourceName =>
+                known |= include.Any(sourceName =>
                     exclude?.Contains(sourceName, sourceComparer) != true &&
                     (string.IsNullOrEmpty(prefix) || sourceName.StartsWith(prefix, sourceComparison)) &&
                     (stripPrefix && !string.IsNullOrEmpty(prefix)
                         ? sourceName[prefix.Length..].Equals(logicalName, StringComparison.OrdinalIgnoreCase)
-                        : sourceName.Equals(logicalName, StringComparison.OrdinalIgnoreCase))))
-                {
-                    return true;
-                }
+                        : sourceName.Equals(logicalName, StringComparison.OrdinalIgnoreCase)));
             }
-            else if (!string.IsNullOrEmpty(prefix))
+            else if (!string.IsNullOrEmpty(prefix) && stripPrefix)
             {
-                if (stripPrefix
-                    ? !string.IsNullOrEmpty(logicalName)
-                    : logicalName.StartsWith(prefix, sourceComparison))
-                {
-                    return true;
-                }
+                potential = true;
+            }
+            else if (!string.IsNullOrEmpty(prefix) &&
+                logicalName.StartsWith(prefix, sourceComparison))
+            {
+                known = true;
             }
         }
 
-        return false;
+        if (known)
+        {
+            return CollectionRequiredMemberOwnership.Known;
+        }
+
+        return potential
+            ? CollectionRequiredMemberOwnership.Potential
+            : CollectionRequiredMemberOwnership.None;
     }
 
     private static bool CollectionMaySupply(

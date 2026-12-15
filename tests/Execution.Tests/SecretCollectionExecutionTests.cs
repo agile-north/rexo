@@ -472,6 +472,131 @@ public sealed class SecretCollectionExecutionTests
     }
 
     [Fact]
+    public async Task MultiplePrefixStrippingCollectionsIndependentlySatisfyRequiredMembers()
+    {
+        var database = new FakeCollectionProvider("database",
+            new Dictionary<string, string> { ["DB_PASSWORD"] = "database-secret" });
+        var publishing = new FakeCollectionProvider("publishing",
+            new Dictionary<string, string> { ["PUBLISH_NUGET_API_KEY"] = "publishing-secret" });
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(database);
+        registry.Register(publishing);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["database"] = new()
+                    {
+                        Provider = "database",
+                        Prefix = "DB_",
+                        StripPrefix = true,
+                        Required = true,
+                    },
+                    ["publishing"] = new()
+                    {
+                        Provider = "publishing",
+                        Prefix = "PUBLISH_",
+                        StripPrefix = true,
+                        Required = true,
+                    },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(
+            ["PASSWORD", "NUGET_API_KEY"],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            CancellationToken.None);
+
+        Assert.True(preflight.Success);
+        Assert.Equal("database-secret", await resolver.GetSecretValueAsync("PASSWORD", CancellationToken.None));
+        Assert.Equal("publishing-secret", await resolver.GetSecretValueAsync("NUGET_API_KEY", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ReversedPrefixStrippingCollectionDeclarationOrderProducesSameRegistry()
+    {
+        var database = new FakeCollectionProvider("database",
+            new Dictionary<string, string> { ["DB_PASSWORD"] = "database-secret" });
+        var publishing = new FakeCollectionProvider("publishing",
+            new Dictionary<string, string> { ["PUBLISH_NUGET_API_KEY"] = "publishing-secret" });
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(database);
+        registry.Register(publishing);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["publishing"] = new()
+                    {
+                        Provider = "publishing",
+                        Prefix = "PUBLISH_",
+                        StripPrefix = true,
+                        Required = true,
+                    },
+                    ["database"] = new()
+                    {
+                        Provider = "database",
+                        Prefix = "DB_",
+                        StripPrefix = true,
+                        Required = true,
+                    },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(
+            ["PASSWORD", "NUGET_API_KEY"],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            CancellationToken.None);
+
+        Assert.True(preflight.Success);
+        Assert.Equal("database-secret", await resolver.GetSecretValueAsync("PASSWORD", CancellationToken.None));
+        Assert.Equal("publishing-secret", await resolver.GetSecretValueAsync("NUGET_API_KEY", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ExcludedPrefixMemberDoesNotEstablishRequiredMemberOwnership()
+    {
+        var provider = new FakeCollectionProvider("custom",
+            new Dictionary<string, string> { ["DB_PASSWORD"] = "database-secret" });
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(provider);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["database"] = new()
+                    {
+                        Provider = "custom",
+                        Prefix = "DB_",
+                        StripPrefix = true,
+                        Include = ["DB_PASSWORD"],
+                        Exclude = ["DB_PASSWORD"],
+                        Required = true,
+                    },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(
+            ["PASSWORD"],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            CancellationToken.None);
+
+        Assert.False(preflight.Success);
+    }
+
+    [Fact]
     public async Task ConcurrentLookupsShareOneCollectionSnapshot()
     {
         var registry = SecretProviderRegistry.CreateDefault();
@@ -1024,6 +1149,24 @@ public sealed class SecretCollectionExecutionTests
         Assert.True(result.Success);
         Assert.Equal("  secret  ", result.Members!["API_KEY"]);
         Assert.Equal("line1\nline2", result.Members["MULTILINE"]);
+    }
+
+    [Fact]
+    public void OnePasswordCollectionJsonParsingAcceptsVerifiedLiveSyntheticResponse()
+    {
+        // Observed from an authenticated 1Password Developer Environment
+        // using CLI 2.43.0 on 15 December 2026. All values are synthetic.
+        var result = OnePasswordSecretProvider.ParseEnvironmentJson(
+            """[{"name":"API_KEY","value":"synthetic-api-key-123","concealed":true},{"name":"USERNAME","value":"rexo-test-user","concealed":true},{"name":"WHITESPACE","value":"synthetic value","concealed":true},{"name":"SPECIAL","value":"abc=123!\"xyz","concealed":true},{"name":"MULTILINE","value":"Two lines: line-one and line-two","concealed":true}]""",
+            "1password");
+
+        Assert.True(result.Success);
+        Assert.Equal(5, result.Members!.Count);
+        Assert.Equal("synthetic-api-key-123", result.Members["API_KEY"]);
+        Assert.Equal("rexo-test-user", result.Members["USERNAME"]);
+        Assert.Equal("synthetic value", result.Members["WHITESPACE"]);
+        Assert.Equal("abc=123!\"xyz", result.Members["SPECIAL"]);
+        Assert.Equal("Two lines: line-one and line-two", result.Members["MULTILINE"]);
     }
 
     [Fact]

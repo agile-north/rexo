@@ -234,5 +234,6 @@ Environment-backed collections require `prefix` or `include`. Collection fallbac
 provider-chain-level and atomic; explicit `secrets.items` entries override collection members, and
 selected execution-environment collections override repository collections. 1Password collection
 resolution requires CLI 2.43.0 or later. Its JSON response shape and Developer Environment
-authentication compatibility have not been live-verified; see the caveat in
-`docs/configuration/secrets.md` before relying on it in CI.
+local authenticated retrieval have been live-verified. Service-account and Connect modes,
+non-concealed values, actual multiline values, leading/trailing whitespace, and direct template
+rendering remain separately unverified; see `docs/configuration/secrets.md`.

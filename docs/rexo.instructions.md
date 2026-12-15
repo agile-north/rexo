@@ -19,6 +19,7 @@ single config file and run identically locally and in CI.
 
 - **CLI reference and command resolution**: https://github.com/agile-north/rexo/blob/release/next/docs/cli.md
 - **Full configuration reference**: https://github.com/agile-north/rexo/blob/release/next/docs/configuration/README.md
+- **Secret collections**: https://github.com/agile-north/rexo/blob/main/docs/configuration/secret-collections.md
 - **Rexo schema** (all valid config fields with types): https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
 - **Policy schema** (all valid policy fields with types): https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/policy.schema.json
 - **Architecture overview**: https://github.com/agile-north/rexo/blob/release/next/docs/ARCHITECTURE.md
@@ -226,14 +227,27 @@ receipt and files, and apply all publication gates. See the [provider capability
 `rx check` does not build, publish, deploy, or resolve secret values. Use `rx secrets preflight`
 when you need to verify that required secret providers can currently resolve their values.
 
-Secret collections are declared under `secrets.collections`. They supplement `secrets.items`,
-share the flat `{{secrets.NAME}}` namespace, and default to no template exposure and no runtime
-environment mapping. Collection requiredness follows `secrets.defaults.required`, defaulting to
-true; optional collections are activated when a required consumer requests a possible member.
-Environment-backed collections require `prefix` or `include`. Collection fallback is
-provider-chain-level and atomic; explicit `secrets.items` entries override collection members, and
-selected execution-environment collections override repository collections. 1Password collection
-resolution requires CLI 2.43.0 or later. Its JSON response shape and Developer Environment
-local authenticated retrieval have been live-verified. Service-account and Connect modes,
-non-concealed values, actual multiline values, leading/trailing whitespace, and direct template
-rendering remain separately unverified; see `docs/configuration/secrets.md`.
+### Secret collections
+
+Use `secrets.collections` for bulk provider imports; use `secrets.items` for per-item selectors, aliases and cache policies. Both share the flat logical namespace.
+
+```yaml
+secrets:
+  collections:
+    application:
+      provider: env
+      prefix: APP_
+      stripPrefix: true
+      mapToEnv: true
+commands:
+  deploy:
+    requiredSecrets: [API_KEY]
+    steps:
+      - run: ./deploy.sh
+```
+
+This fragment maps source `APP_API_KEY` to logical/runtime `API_KEY`. Mapping and template exposure (`exposeInTemplates: true`) independently default to false. Requiredness follows `secrets.defaults.required` (otherwise true). Env-backed collections require `prefix` or `include`. Provider-chain fallback is atomic; explicit items override collections, then active environment collections override repository collections. Prefer explicit includes for predictable candidate completeness; ambiguous collections may satisfy command requirements collectively. Do not assume a stripped prefix establishes exclusive ownership. Use `rx secrets doctor` and `rx secrets preflight` for active diagnostics, not passive inspection.
+
+For 1Password use `provider: 1password` and `selector: "<environment-id>"` with CLI 2.43.0 or later. Local authenticated retrieval and the response shape were live-verified. Service-account and Connect modes, non-concealed values, actual multiline/leading/trailing whitespace, and direct template rendering remain separately unverified.
+
+See the [canonical collection reference](https://github.com/agile-north/rexo/blob/main/docs/configuration/secret-collections.md) for supported providers, complete configuration options, consumer examples, execution scope and security. Do not invent collection fields or assume single-secret provider support implies collection support.

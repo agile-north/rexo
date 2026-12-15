@@ -117,7 +117,7 @@ The selected environment is available to templates as `{{environment.name}}`,
 
 ## Environment-specific secret collections
 
-Execution environments may replace repository secret collections by collection name:
+Execution environments may replace repository secret collections by collection name. See the [secret collections reference](secret-collections.md) for provider capabilities, filters, requiredness, and consumer examples:
 
 ```yaml
 environments:

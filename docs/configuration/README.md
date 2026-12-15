@@ -27,6 +27,8 @@ fallback, and validation), see [Containerized Run Steps](./containerized-run.md)
 
 For CLI config overrides, see [CLI Overrides](./overrides.md).
 
+For credential configuration, see [Secrets](./secrets.md) for individual items and shared concepts, and [Secret Collections](./secret-collections.md) for bulk provider imports, property defaults, provider capabilities and examples.
+
 For branch-based environment selection, the `usesEnvironment`/`requiresEnvironment` command
 opt-ins, cross-CI examples, and promotion, see [Execution Environments](./environments.md).
 

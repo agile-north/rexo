@@ -35,7 +35,7 @@ Available in any `run` step string:
 | `{{outputs.<path>}}` | Resolved output paths from `outputs` config |
 | `{{settings.<path>}}` | Resolved `settings` values |
 | `{{vars.<path>}}` | Resolved `vars` values |
-| `{{secrets.<name>}}` | Resolved secret values for template-exposed items |
+| `{{secrets.<name>}}` | Resolved secret values for template-exposed individual items and [collection members](secret-collections.md#consume-collection-members) |
 | `{{environment.name}}` | Selected environment name |
 | `{{environment.sourceBranch}}` | Normalized source branch used for automatic selection, when available |
 | `{{environment.selectionSource}}` | Selection source: `cli`, `environment-variable`, `branch`, or `unresolved` |

@@ -59,36 +59,52 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
             }
         }
 
-        StepResult result;
+        try
+        {
+            StepResult result;
 
-        if (!string.IsNullOrEmpty(stepDefinition.Run))
-        {
-            result = await ExecuteRunAsync(stepId, stepDefinition.Run, stepDefinition, stepContext, sw, cancellationToken);
-        }
-        else if (!string.IsNullOrEmpty(stepDefinition.Uses))
-        {
-            var builtinContext = stepContext with
+            if (!string.IsNullOrEmpty(stepDefinition.Run))
             {
-                CliEchoMode = ResolveEchoMode(stepDefinition.Echo, stepContext),
-            };
-            result = await ExecuteUsesAsync(stepId, stepDefinition.Uses, stepDefinition, builtinContext, sw, cancellationToken);
+                result = await ExecuteRunAsync(stepId, stepDefinition.Run, stepDefinition, stepContext, sw, cancellationToken);
+            }
+            else if (!string.IsNullOrEmpty(stepDefinition.Uses))
+            {
+                var builtinContext = stepContext with
+                {
+                    CliEchoMode = ResolveEchoMode(stepDefinition.Echo, stepContext),
+                };
+                result = await ExecuteUsesAsync(stepId, stepDefinition.Uses, stepDefinition, builtinContext, sw, cancellationToken);
+            }
+            else if (!string.IsNullOrEmpty(stepDefinition.Command))
+            {
+                result = await ExecuteCommandStepAsync(stepId, stepDefinition, stepContext, sw, cancellationToken);
+            }
+            else
+            {
+                sw.Stop();
+                result = new StepResult(
+                    stepId,
+                    false,
+                    1,
+                    sw.Elapsed,
+                    new Dictionary<string, object?> { ["error"] = "Step has no run, uses, or command." });
+            }
+
+            return result;
         }
-        else if (!string.IsNullOrEmpty(stepDefinition.Command))
-        {
-            result = await ExecuteCommandStepAsync(stepId, stepDefinition, stepContext, sw, cancellationToken);
-        }
-        else
+        catch (SecretResolutionException ex)
         {
             sw.Stop();
-            result = new StepResult(
+            return new StepResult(
                 stepId,
                 false,
                 1,
                 sw.Elapsed,
-                new Dictionary<string, object?> { ["error"] = "Step has no run, uses, or command." });
+                new Dictionary<string, object?> { ["error"] = ex.Message })
+            {
+                StructuredErrors = ex.Errors,
+            };
         }
-
-        return result;
     }
 
     private async Task<StepResult> ExecuteRunAsync(
@@ -100,7 +116,8 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
         CancellationToken cancellationToken)
     {
         var command = _templateRenderer.Render(run, context);
-        var runtimeSecrets = context.ResolvedSecrets.Values
+        var runtimeSecrets = context.SecretMaskingValues.Values
+            .Concat(context.ResolvedSecrets.Values)
             .Concat(context.MappedSecretEnvironment.Values);
         var secrets = new HashSet<string>(SecretMasker.CollectSecretValues(runtimeSecrets), StringComparer.Ordinal);
         ShellRunResult shellResult;
@@ -145,6 +162,7 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
                 cancellationToken);
         }
 
+        RefreshSecretMaskingValues(context, secrets);
         sw.Stop();
 
         if (!string.IsNullOrEmpty(shellResult.Stderr))
@@ -260,6 +278,7 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
                 }
 
                 secrets.Add(password);
+                RefreshSecretMaskingValues(context, secrets);
             }
 
             return await ShellRunner.RunAsync(
@@ -274,10 +293,19 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
         }
         catch (Exception ex) when (
             (step.User is not null || step.Domain is not null || step.PasswordSecret is not null) &&
-            ex is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException or NotSupportedException)
+            ex is not SecretResolutionException &&
+            ex is (System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException or NotSupportedException))
         {
             return new ShellRunResult(1, string.Empty, SecretMasker.Mask($"Host user execution failed: {ex.Message}", secrets));
         }
+    }
+
+    private static void RefreshSecretMaskingValues(ExecutionContext context, HashSet<string> secrets)
+    {
+        var runtimeSecrets = context.SecretMaskingValues.Values
+            .Concat(context.ResolvedSecrets.Values)
+            .Concat(context.MappedSecretEnvironment.Values);
+        secrets.UnionWith(SecretMasker.CollectSecretValues(runtimeSecrets));
     }
 
     private string? RenderIdentityField(string? value, string name, ExecutionContext context)

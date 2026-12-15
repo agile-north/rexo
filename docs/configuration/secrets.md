@@ -219,6 +219,146 @@ Set `stopOnFirstError: true` when you want the first provider failure to stop re
 
 Both `fallbackToEnvironment` and `stopOnFirstError` can be set at `secrets.defaults` or on an individual secret item. Item values override defaults.
 
+## Secret collections
+
+Collections retrieve multiple named secrets through an existing provider. Members share the same logical namespace as `secrets.items`; they do not require collection-name prefixes in templates or environment mappings.
+
+```yaml
+secrets:
+  collections:
+    application:
+      provider: 1password
+      selector: "<environment-id>"
+      mapToEnv: true
+```
+
+Choose one of `provider`, `providerRef`, or `providerChain`. If none is set, Rexo uses the applicable `secrets.defaults.providerChain`, then `secrets.defaults.provider`, and finally `env`. Collection routes inherit provider selection and runtime applicability from the default chain, but do not inherit its individual-secret selectors; set a collection-appropriate `selector` when the selected provider requires one.
+
+Collection exposure is opt-in. `mapToEnv: true` maps every imported member to its same-name runtime variable. `exposeInTemplates: true` makes the member available as `{{secrets.NAME}}`. Neither setting enables the other.
+
+Environment collections require a prefix or explicit include list, preventing accidental import of the entire process environment:
+
+```yaml
+secrets:
+  collections:
+    application:
+      prefix: APP_
+      stripPrefix: true
+      mapToEnv: true
+    publishing:
+      include: [NUGET_API_KEY, DOCKER_LOGIN_USERNAME, DOCKER_LOGIN_PASSWORD]
+      mapToEnv: true
+```
+
+Use `exclude` to remove names and `stripPrefix: true` to remove a matching prefix after filtering. A route-level `stripPrefix` overrides the collection setting, including when set to `false`. Includes are intersected with the prefix and exclusions; every selected include must exist in a complete candidate. Omit an unused filter; explicitly empty `include` or `exclude` lists are invalid, as are duplicate filter entries. Prefixes and filter entries must be non-empty and contain no control characters. Source names use provider-appropriate comparison, while transformed logical names share the case-insensitive Rexo namespace.
+
+Collections follow `secrets.defaults.required`, defaulting to `true`; set `required: false` for an optional source. Command `requiredSecrets` names participate in candidate completeness when the collection filters could supply them. If a candidate is incomplete, Rexo tries the next applicable route and never merges values from different candidates. Optional collections are discovered when a required consumer requests a logical member.
+
+Explicit `secrets.items.<name>` entries take precedence over collection members, but do not satisfy a collection's own include requirements. Selected execution-environment collections override repository collections; same-priority collections cannot provide the same logical name. Runtime mapping collisions involving a collection fail rather than silently replacing another value. Candidate values and mappings are published only after the complete candidate passes filtering, required-member and collision checks.
+
+### Provider chains
+
+Collections use the same runtime-aware provider routes as individual secrets:
+
+```yaml
+secrets:
+  collections:
+    publishing:
+      providerChain:
+        - provider: 1password
+          selector: "<publishing-environment-id>"
+          runtime: local
+        - provider: env
+          runtime: ci
+      include: [NUGET_API_KEY, DOCKER_LOGIN_USERNAME, DOCKER_LOGIN_PASSWORD]
+      mapToEnv: true
+```
+
+Fallback is collection-level and atomic: Rexo filters, transforms, dereferences supported environment-backed `op://` values, and validates membership before accepting a candidate. An incomplete candidate is discarded rather than combined with another provider. Cancellation, invalid configuration, unsupported capabilities, and unsafe mappings do not trigger fallback. A collection never implicitly falls back to unrelated ambient environment variables.
+
+### Environment-backed providers
+
+`env`, `github-actions`, `azure-devops`, `gitlab-ci`, and `gitlab` env mode implement environment-backed collection resolution. Resolution uses process environment values first, then non-empty file-backed environment values. `prefix` or `include` is mandatory for these providers.
+
+### 1Password Developer Environments
+
+1Password collection resolution requires 1Password CLI 2.43.0 or later and uses:
+
+```text
+op environment secret list <environment-id-or-name> --reveal --format=json
+```
+
+Environment IDs are recommended because names are not unique. Rexo inherits the CLI's ambient authentication and can pass `auth.serviceAccountToken` as `OP_SERVICE_ACCOUNT_TOKEN`. Native local authenticated retrieval was live-verified on 15 December 2026 with 1Password CLI 2.43.0 against a dedicated synthetic Developer Environment. The observed array-of-objects response matches Rexo's existing parser contract with string `name` and `value` fields and a boolean `concealed` field; concealed synthetic values were imported and mapped into a native child process successfully. Service-account and Connect authentication, non-concealed values, actual multiline values, actual leading/trailing whitespace, and direct template rendering remain separately unverified. The [command reference](https://www.1password.dev/cli/reference/management-commands/environment#environment-secret-list) lists this command as available from 2.42.0 and documents the returned name, value, and concealed status; the [Environment management guide](https://www.1password.dev/cli/manage-environments) recommends CLI 2.43.0 or later, so Rexo uses the more conservative minimum.
+
+Maintainers can verify the parser with a dedicated test Environment and synthetic values:
+
+1. Run `op --version` and update to a supported stable CLI 2.43.0 or newer if necessary.
+2. Create a dedicated non-production test Environment with `API_KEY` set to `synthetic-api-key-123`, `MULTILINE` set to `line-one\nline-two`, and `WHITESPACE` set to `  synthetic value  `. Mark at least one test value concealed.
+3. Run `op environment secret list <environment-id> --reveal --format=json`. Confirm the actual JSON structure contains each member name and revealed value, preserves whitespace and newlines, and reports concealed status. Live local-authenticated testing has confirmed the array-of-objects form with `name` and `value` for the 2.43.0 tested response; separately test other value formats and authentication modes rather than assuming additional coverage.
+4. Save this complete minimal Rexo configuration as `.rexo/rexo.yaml`, replacing only `<environment-id>`:
+
+```yaml
+$schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
+schemaVersion: "1.0"
+
+secrets:
+  providers:
+    op:
+      type: 1password
+  collections:
+    application:
+      providerRef: op
+      selector: "<environment-id>"
+      mapToEnv: true
+```
+
+5. Run `rx secrets doctor` for active provider/authentication diagnostics, then `rx secrets preflight` for execution readiness.
+6. In a temporary test command, compare the imported values byte-for-byte; never use production values or paste real output into logs or review comments.
+7. Record the CLI version, exact output shape, concealed-value behavior, and authentication mode tested. Repeat separately for service-account or Connect mode before documenting either mode as supported.
+
+Do not treat existing `op read` service-account or Connect support as evidence that Developer Environments support those authentication modes.
+
+```yaml
+secrets:
+  providers:
+    op:
+      type: 1password
+      auth:
+        serviceAccountTokenEnv: OP_SERVICE_ACCOUNT_TOKEN
+  collections:
+    application:
+      providerRef: op
+      selector: "<environment-id>"
+      mapToEnv: true
+```
+
+The CLI is captured privately, every member is masked, and provider output is never printed.
+
+### Exec collections
+
+The `exec` provider can return a flat JSON object of string members:
+
+```jsonc
+{
+  "secrets": {
+    "collections": {
+      "application": {
+        "provider": "exec",
+        "selector": "secret/my-application",
+        "settings": {
+          "command": "vault",
+          "args": ["kv", "get", "-format=json", "{selector}"],
+          "valuePath": "data.data"
+        },
+        "mapToEnv": true
+      }
+    }
+  }
+}
+```
+
+Nested JSON is supported through `valuePath`. Root objects and selected nested objects must contain only string-valued, uniquely named members. Invalid JSON, non-string values, duplicate names, non-zero exits and malformed paths fail closed.
+
 If you want one secret name to use 1Password locally and env in CI, prefer a runtime-aware provider chain rather than a single global 1Password default.
 
 ## Required and optional behavior
@@ -394,7 +534,9 @@ Mapped secret env values can be consumed by existing artifact auth settings with
 
 - Secret values are redacted in logs and output.
 - Preflight errors identify missing references without printing secret values.
-- Cache is command-scope in-memory only.
+- Individual secret caching continues to follow the configured `secrets.defaults.cache` policy. Collection results are execution-scoped snapshots and do not enable caching for individual items.
+- Masking is defense in depth, not an authorization boundary. Provider permissions are the actual access control.
+- Environment collection filters restrict what Rexo imports; they do not isolate or remove ambient environment variables inherited by child processes.
 
 ## Diagnostics
 
@@ -407,10 +549,11 @@ rx secrets preflight
 
 Behavior:
 
-- Validates configured secret items using the same preflight path as command execution.
-- Reports provider, required/optional status, source, template exposure, and `mapToEnv` metadata.
+- `rx secrets doctor` actively resolves and diagnoses configured individual secrets and applicable collections, including provider availability and authentication failures.
+- `rx secrets preflight` validates required secret availability and execution readiness, including applicable collections and optional collection diagnostics.
+- Reports collection provider, selected route, origin, required/optional status, registration state, member counts and safe logical names; item diagnostics include template and `mapToEnv` metadata.
 - Never prints secret values.
-- Returns non-zero when required secrets are unresolved.
+- Returns non-zero when structural configuration is invalid or required secrets are unresolved.
 
 Common 1Password failures the diagnostics can help surface:
 

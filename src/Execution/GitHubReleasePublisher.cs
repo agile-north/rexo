@@ -257,7 +257,8 @@ internal sealed class GitHubReleaseCli
             ["GH_DEBUG"] = null, ["GH_REPO"] = null,
             ["GH_FORCE_TTY"] = null,
         };
-        _secrets = SecretMasker.CollectSecretValues(context.ResolvedSecrets.Values.Append(token));
+        _secrets = SecretMasker.CollectSecretValues(
+            context.SecretMaskingValues.Values.Concat(context.ResolvedSecrets.Values).Append(token));
     }
 
     public async Task<JsonElement?> ApiAsync(string path, string method, bool allowNotFound,

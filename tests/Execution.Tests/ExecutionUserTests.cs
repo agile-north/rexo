@@ -126,7 +126,7 @@ public sealed class ExecutionUserTests
         var providers = new SecretProviderRegistry();
         providers.Register(provider);
         var config = ConfigWithLogin(provider.Type);
-        var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), providers);
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), providers);
         var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
         Assert.True(preflight.Success);
         Assert.Equal(0, provider.Calls);
@@ -135,6 +135,38 @@ public sealed class ExecutionUserTests
         Assert.Equal(1, provider.Calls);
         Assert.Empty(resolver.ResolvedValues);
         Assert.Empty(resolver.MappedEnvironment);
+    }
+
+    [Fact]
+    public async Task IndividuallyConfiguredSecretWithCacheDisabledIsResolvedForEachLookup()
+    {
+        var provider = new LoginProvider();
+        var providers = new SecretProviderRegistry();
+        providers.Register(provider);
+        using var resolver = new ConfigSecretResolver(
+            ConfigWithLogin(provider.Type),
+            new Dictionary<string, string>(),
+            providers);
+
+        Assert.Equal(LoginProvider.Password, await resolver.GetSecretValueAsync("login", CancellationToken.None));
+        Assert.Equal(LoginProvider.Password, await resolver.GetSecretValueAsync("login", CancellationToken.None));
+        Assert.Equal(2, provider.Calls);
+    }
+
+    [Fact]
+    public async Task IndividuallyConfiguredSecretWithCacheEnabledIsReused()
+    {
+        var provider = new LoginProvider();
+        var providers = new SecretProviderRegistry();
+        providers.Register(provider);
+        using var resolver = new ConfigSecretResolver(
+            ConfigWithLogin(provider.Type, new RepoSecretCacheConfig { Enabled = true }),
+            new Dictionary<string, string>(),
+            providers);
+
+        Assert.Equal(LoginProvider.Password, await resolver.GetSecretValueAsync("login", CancellationToken.None));
+        Assert.Equal(LoginProvider.Password, await resolver.GetSecretValueAsync("login", CancellationToken.None));
+        Assert.Equal(1, provider.Calls);
     }
 
     [Theory]
@@ -185,7 +217,7 @@ public sealed class ExecutionUserTests
     public async Task WindowsMissingPasswordSecretFailsBeforeLogon()
     {
         if (!OperatingSystem.IsWindows()) return;
-        var resolver = new ConfigSecretResolver(new RepoConfig("empty", [], []), new Dictionary<string, string>(), new SecretProviderRegistry());
+        using var resolver = new ConfigSecretResolver(new RepoConfig("empty", [], []), new Dictionary<string, string>(), new SecretProviderRegistry());
         using var executor = CreateExecutor(resolver);
         var result = await executor.ExecuteAsync(
             RunStep() with { User = MissingAccount(), Domain = ".", PasswordSecret = "missing" },
@@ -235,13 +267,19 @@ public sealed class ExecutionUserTests
 
     private static string MissingAccount() => "rx" + Guid.NewGuid().ToString("N")[..12];
 
-    private static RepoConfig ConfigWithLogin(string provider) => new("login", [], [])
+    private static RepoConfig ConfigWithLogin(string provider, RepoSecretCacheConfig? cache = null) => new("login", [], [])
     {
         Secrets = new RepoSecretsConfig
         {
             Items = new()
             {
-                ["login"] = new RepoSecretConfig { Provider = provider, Required = false, ExposeInTemplates = false },
+                ["login"] = new RepoSecretConfig
+                {
+                    Provider = provider,
+                    Required = false,
+                    ExposeInTemplates = false,
+                    Cache = cache,
+                },
             },
         },
     };

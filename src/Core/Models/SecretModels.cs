@@ -1,5 +1,7 @@
 namespace Rexo.Core.Models;
 
+using System.Text.Json.Serialization;
+
 /// <summary>
 /// Canonical secret request used by providers and resolver pipelines.
 /// </summary>
@@ -18,11 +20,16 @@ public sealed record SecretRequest(
 public sealed record SecretResolution(
     string Name,
     bool Success,
+    [property: JsonIgnore]
     string? Value,
     string Provider,
     string Source,
     string? Error = null,
-    bool Cached = false);
+    bool Cached = false)
+{
+    public override string ToString() =>
+        $"Secret resolution: name={Name}, provider={Provider}, success={Success}, cached={Cached}";
+}
 
 /// <summary>
 /// Non-sensitive metadata surfaced for diagnostics and explainability.
@@ -32,7 +39,9 @@ public sealed record SecretResolutionMetadata(
     string Source,
     bool Required,
     bool Cached,
-    IReadOnlyList<string>? Mappings = null);
+    IReadOnlyList<string>? Mappings = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Collection = null);
 
 /// <summary>
 /// Cache policy for a secret provider request.
@@ -47,6 +56,14 @@ public sealed record SecretCachePolicy(
 public sealed record SecretPreflightResult(
     bool Success,
     IReadOnlyList<RexoError> Errors,
+    [property: JsonIgnore]
     IReadOnlyDictionary<string, string> ResolvedValues,
     IReadOnlyDictionary<string, SecretResolutionMetadata> Metadata,
-    IReadOnlyDictionary<string, string> MappedEnvironment);
+    [property: JsonIgnore]
+    IReadOnlyDictionary<string, string> MappedEnvironment,
+    [property: JsonIgnore]
+    IReadOnlyDictionary<string, string>? AllResolvedValues = null)
+{
+    public override string ToString() =>
+        $"Secret preflight: success={Success}, resolved={ResolvedValues.Count}, errors={Errors.Count}";
+}

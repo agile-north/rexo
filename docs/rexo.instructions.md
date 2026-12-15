@@ -206,7 +206,8 @@ rx config sources            # show which config files were loaded
 rx config resolved           # show the final merged config as JSON
 rx doctor                    # check tool and provider availability
 rx check [--strict]          # inspect config/tool readiness; warnings fail only with --strict
-rx secrets doctor            # validate configured secret resolution safely
+rx secrets doctor            # diagnose active secret resolution and provider availability
+rx secrets preflight         # validate required secret availability and execution readiness
 rx policies list             # list importable embedded policies
 rx policies show github-release # inspect the shipped GitHub release policy
 ```
@@ -224,3 +225,15 @@ receipt and files, and apply all publication gates. See the [provider capability
 
 `rx check` does not build, publish, deploy, or resolve secret values. Use `rx secrets preflight`
 when you need to verify that required secret providers can currently resolve their values.
+
+Secret collections are declared under `secrets.collections`. They supplement `secrets.items`,
+share the flat `{{secrets.NAME}}` namespace, and default to no template exposure and no runtime
+environment mapping. Collection requiredness follows `secrets.defaults.required`, defaulting to
+true; optional collections are activated when a required consumer requests a possible member.
+Environment-backed collections require `prefix` or `include`. Collection fallback is
+provider-chain-level and atomic; explicit `secrets.items` entries override collection members, and
+selected execution-environment collections override repository collections. 1Password collection
+resolution requires CLI 2.43.0 or later. Its JSON response shape and Developer Environment
+local authenticated retrieval have been live-verified. Service-account and Connect modes,
+non-concealed values, actual multiline values, leading/trailing whitespace, and direct template
+rendering remain separately unverified; see `docs/configuration/secrets.md`.

@@ -77,7 +77,7 @@ public sealed class GitLabSecretProviderIntegrationTests
             Environment.SetEnvironmentVariable("CI_JOB_TOKEN", "ci-job-token");
             Environment.SetEnvironmentVariable("GITLAB_TOKEN", "gitlab-token");
 
-            var result = await ExecuteBuiltinCommandAsync(config, tempRoot, "secrets doctor");
+            var result = await ExecuteBuiltinCommandAsync(config, tempRoot, "secrets preflight");
 
             Assert.True(result.Success);
             Assert.Contains("provider=gitlab", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
@@ -168,7 +168,7 @@ public sealed class GitLabSecretProviderIntegrationTests
         {
             Environment.SetEnvironmentVariable("REXO_TEST_OIDC_TOKEN", "oidc-token-value");
 
-            var result = await ExecuteBuiltinCommandAsync(config, tempRoot, "secrets doctor");
+            var result = await ExecuteBuiltinCommandAsync(config, tempRoot, "secrets preflight");
 
             Assert.True(result.Success);
             Assert.Contains("provider=gitlab", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);

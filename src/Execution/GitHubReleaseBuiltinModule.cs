@@ -17,7 +17,8 @@ internal sealed class GitHubReleaseBuiltinModule : IConfigBuiltinModule
             catch (Exception ex) when (ex is InvalidOperationException or IOException or
                 UnauthorizedAccessException or JsonException or ArgumentException or KeyNotFoundException)
             {
-                var secrets = SecretMasker.CollectSecretValues(ctx.ResolvedSecrets.Values
+                var secrets = SecretMasker.CollectSecretValues(ctx.SecretMaskingValues.Values
+                    .Concat(ctx.ResolvedSecrets.Values)
                     .Concat(ctx.MappedSecretEnvironment.Values)
                     .Concat(ctx.FileEnvironment.Where(pair => pair.Key.Contains("TOKEN", StringComparison.OrdinalIgnoreCase))
                         .Select(pair => pair.Value)));

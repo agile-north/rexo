@@ -1,10 +1,144 @@
 namespace Rexo.Configuration.Tests;
 
 using Rexo.Configuration;
+using Rexo.Configuration.Models;
 
 [Collection("EnvironmentVariableSensitive")]
 public sealed class RepoConfigurationLoaderSecretsYamlTests
 {
+    [Fact]
+    public async Task LoadAsyncParsesSecretCollectionsInYaml()
+    {
+        var dir = Path.Join(Path.GetTempPath(), $"rexo-yaml-collections-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        var configPath = Path.Join(dir, "rexo.yml");
+        await File.WriteAllTextAsync(
+            configPath,
+            """
+            $schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
+            schemaVersion: "1.0"
+            name: yaml-collections-sample
+            aliases: {}
+            secrets:
+              collections:
+                application:
+                  provider: 1password
+                  selector: "<environment-id>"
+                  prefix: APP_
+                  stripPrefix: true
+                  include: [APP_DATABASE_PASSWORD]
+                  exclude: [APP_DATABASE_USERNAME]
+                  required: false
+                  mapToEnv: true
+                  exposeInTemplates: true
+            """);
+
+        try
+        {
+            var config = await RepoConfigurationLoader.LoadAsync(configPath, CancellationToken.None);
+            var collection = config.Secrets?.Collections?["application"];
+
+            Assert.NotNull(collection);
+            Assert.Equal("1password", collection!.Provider);
+            Assert.Equal("<environment-id>", collection.Selector);
+            Assert.True(collection.StripPrefix);
+            Assert.True(collection.MapToEnv);
+            Assert.True(collection.ExposeInTemplates);
+            Assert.Equal(["APP_DATABASE_PASSWORD"], collection.Include);
+            Assert.Equal(["APP_DATABASE_USERNAME"], collection.Exclude);
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task LoadAsyncRejectsConflictingCollectionProviderConfiguration()
+    {
+        var dir = Path.Join(Path.GetTempPath(), $"rexo-yaml-invalid-collections-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        var configPath = Path.Join(dir, "rexo.yml");
+        await File.WriteAllTextAsync(
+            configPath,
+            """
+            $schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
+            schemaVersion: "1.0"
+            name: invalid-yaml-collections
+            aliases: {}
+            secrets:
+              collections:
+                application:
+                  provider: env
+                  providerChain:
+                    - provider: exec
+            """);
+
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => RepoConfigurationLoader.LoadAsync(configPath, CancellationToken.None));
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ApplyEnvironmentRetainsRepositoryCollectionsAndReplacesSameNameCollection()
+    {
+        var repositoryCollection = new RepoSecretCollectionConfig
+        {
+            Provider = "env",
+            Prefix = "DEFAULT_",
+            StripPrefix = true,
+        };
+        var environmentCollection = new RepoSecretCollectionConfig
+        {
+            Provider = "env",
+            Prefix = "PROD_",
+            StripPrefix = true,
+        };
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = repositoryCollection,
+                    ["shared"] = new() { Provider = "env", Include = ["SHARED_KEY"] },
+                },
+            },
+            Environments = new Dictionary<string, RepoEnvironmentConfig>
+            {
+                ["production"] = new()
+                {
+                    Secrets = new RepoSecretsConfig
+                    {
+                        Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                        {
+                            ["application"] = environmentCollection,
+                        },
+                    },
+                },
+            },
+        };
+
+        var applied = RepoConfigurationLoader.ApplyEnvironment(config, "production");
+
+        Assert.Same(repositoryCollection, applied.BaseSecrets!.Collections!["application"]);
+        Assert.Same(environmentCollection, applied.Secrets!.Collections!["application"]);
+        Assert.True(applied.EnvironmentSpecificSecretCollectionNames!.Contains("application"));
+        Assert.False(applied.EnvironmentSpecificSecretCollectionNames.Contains("shared"));
+    }
+
     [Fact]
     public async Task LoadAsyncParsesYamlSecretsContract()
     {

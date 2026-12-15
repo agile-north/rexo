@@ -431,8 +431,44 @@
         },
         "runtime": {
           "type": "string",
-          "description": "Runtime filter for the candidate. Use local, ci, or a CI provider name such as github-actions."
+          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines"],
+          "description": "Runtime filter for the candidate."
         }
+      }
+    },
+    "secretCollectionRouteConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "markdownDescription": "One runtime-aware provider candidate for a secret collection.",
+      "anyOf": [
+        { "required": ["provider"] },
+        { "required": ["providerRef"] }
+      ],
+      "not": { "required": ["provider", "providerRef"] },
+      "properties": {
+        "providerRef": { "type": "string", "description": "Reference to a named provider declared under secrets.providers." },
+        "provider": { "type": "string", "description": "Inline provider type override." },
+        "selector": { "type": "string", "description": "Selector override for this route." },
+        "runtime": {
+          "type": "string",
+          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines"],
+          "description": "Runtime filter for the candidate."
+        },
+        "prefix": { "type": "string", "minLength": 1, "description": "Route-specific collection source name prefix." },
+        "stripPrefix": { "type": "boolean", "description": "Route-specific prefix removal." },
+        "include": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Route-specific source member allowlist."
+        },
+        "exclude": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Route-specific source member exclusion list."
+        },
+        "settings": { "type": "object", "additionalProperties": true, "description": "Route-specific provider settings." }
       }
     },
     "secretItemConfig": {
@@ -500,6 +536,57 @@
         }
       }
     },
+    "secretCollectionConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "markdownDescription": "Named collection of secrets resolved from a provider. Collection members use the same logical secret namespace as secrets.items.",
+      "allOf": [
+        { "not": { "required": ["provider", "providerRef"] } },
+        {
+          "not": {
+            "allOf": [
+              {
+                "anyOf": [
+                  { "required": ["provider"] },
+                  { "required": ["providerRef"] }
+                ]
+              },
+              { "required": ["providerChain"] }
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "providerRef": { "type": "string", "description": "Reference to a named provider under secrets.providers." },
+        "provider": { "type": "string", "description": "Inline provider type. Defaults to the effective provider or env." },
+        "providerChain": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/secretCollectionRouteConfig" },
+          "description": "Ordered runtime-aware collection provider routes."
+        },
+        "selector": { "type": "string", "minLength": 1, "description": "Provider-specific collection identifier." },
+        "prefix": { "type": "string", "minLength": 1, "description": "Filter source members by this name prefix." },
+        "stripPrefix": { "type": "boolean", "default": false, "description": "Remove the matching prefix from imported logical names." },
+        "include": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Explicit source member allowlist."
+        },
+        "exclude": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Explicit source member exclusion list."
+        },
+        "required": { "type": "boolean", "default": true, "description": "Require successful, complete collection resolution." },
+        "mapToEnv": { "type": "boolean", "default": false, "description": "Map imported members to same-name runtime environment variables." },
+        "exposeInTemplates": { "type": "boolean", "default": false, "description": "Expose imported members under the existing secrets template namespace." },
+        "stopOnFirstError": { "type": "boolean", "description": "Stop collection fallback on the first applicable provider failure." },
+        "settings": { "type": "object", "additionalProperties": true, "description": "Provider-specific collection settings." }
+      }
+    },
     "secretsConfig": {
       "type": "object",
       "additionalProperties": false,
@@ -519,6 +606,13 @@
           "description": "Named secret entries exposed as {{secrets.<name>}}.",
           "additionalProperties": {
             "$ref": "#/$defs/secretItemConfig"
+          }
+        },
+        "collections": {
+          "type": "object",
+          "description": "Named secret collections imported from providers.",
+          "additionalProperties": {
+            "$ref": "#/$defs/secretCollectionConfig"
           }
         }
       }

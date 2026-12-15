@@ -913,8 +913,33 @@
         },
         "runtime": {
           "type": "string",
-          "description": "Runtime filter for the candidate. Use local, ci, or a CI provider name such as github-actions."
+          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines"],
+          "description": "Runtime filter for the candidate."
         }
+      }
+    },
+    "secretCollectionRouteConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "markdownDescription": "One runtime-aware provider candidate for a secret collection.",
+      "anyOf": [
+        { "required": ["provider"] },
+        { "required": ["providerRef"] }
+      ],
+      "not": { "required": ["provider", "providerRef"] },
+      "properties": {
+        "providerRef": { "type": "string" },
+        "provider": { "type": "string" },
+        "selector": { "type": "string" },
+        "runtime": {
+          "type": "string",
+          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines"]
+        },
+        "prefix": { "type": "string", "minLength": 1 },
+        "stripPrefix": { "type": "boolean" },
+        "include": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "exclude": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "settings": { "type": "object", "additionalProperties": true }
       }
     },
     "secretItemConfig": {
@@ -982,6 +1007,45 @@
         }
       }
     },
+    "secretCollectionConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "allOf": [
+        { "not": { "required": ["provider", "providerRef"] } },
+        {
+          "not": {
+            "allOf": [
+              {
+                "anyOf": [
+                  { "required": ["provider"] },
+                  { "required": ["providerRef"] }
+                ]
+              },
+              { "required": ["providerChain"] }
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "providerRef": { "type": "string" },
+        "provider": { "type": "string" },
+        "providerChain": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/secretCollectionRouteConfig" }
+        },
+        "selector": { "type": "string", "minLength": 1 },
+        "prefix": { "type": "string", "minLength": 1 },
+        "stripPrefix": { "type": "boolean", "default": false },
+        "include": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "exclude": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "required": { "type": "boolean", "default": true },
+        "mapToEnv": { "type": "boolean", "default": false },
+        "exposeInTemplates": { "type": "boolean", "default": false },
+        "stopOnFirstError": { "type": "boolean" },
+        "settings": { "type": "object", "additionalProperties": true }
+      }
+    },
     "secretsConfig": {
       "type": "object",
       "additionalProperties": false,
@@ -1001,6 +1065,12 @@
           "description": "Named secret entries exposed as {{secrets.<name>}}.",
           "additionalProperties": {
             "$ref": "#/$defs/secretItemConfig"
+          }
+        },
+        "collections": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/secretCollectionConfig"
           }
         }
       }

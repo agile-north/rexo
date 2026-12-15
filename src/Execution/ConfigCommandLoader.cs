@@ -261,11 +261,19 @@ public sealed class ConfigCommandLoader
         var gitInfo = await Git.GitDetector.DetectAsync(repositoryRoot, cancellationToken);
         var ciInfo = CiDetector.Detect();
         var fileEnvironment = RepositoryEnvironmentFiles.Load(repositoryRoot);
-        var secretResolver = new ConfigSecretResolver(config, fileEnvironment, _secretProviders);
-        var deferredEnvironmentSecretNames = config.EnvironmentSpecificSecretNames is { } environmentSecretNames
+        var secretConfig = commandConfig.UsesEnvironment == true
+            ? config
+            : config with
+            {
+                Secrets = config.BaseSecrets ?? config.Secrets,
+                EnvironmentSpecificSecretNames = null,
+                EnvironmentSpecificSecretCollectionNames = null,
+            };
+        using var secretResolver = new ConfigSecretResolver(secretConfig, fileEnvironment, _secretProviders);
+        var deferredEnvironmentSecretNames = secretConfig.EnvironmentSpecificSecretNames is { } environmentSecretNames
             ? new HashSet<string>(environmentSecretNames, StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var baseRequiredSecretNames = config.BaseRequiredSecretNames
+        var baseRequiredSecretNames = secretConfig.BaseRequiredSecretNames
             ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         deferredEnvironmentSecretNames.ExceptWith(baseRequiredSecretNames);
 
@@ -295,6 +303,7 @@ public sealed class ConfigCommandLoader
                 Options = BuildOptionsWithDefaults(invocation.Options, normalizedCommandConfig),
                 FileEnvironment = fileEnvironment,
                 ResolvedSecrets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+                SecretMaskingValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
                 SecretMetadata = new Dictionary<string, SecretResolutionMetadata>(StringComparer.OrdinalIgnoreCase),
                 MappedSecretEnvironment = new Dictionary<string, string>(StringComparer.Ordinal),
                 CiVariablePrefix = ciVariablePrefix,
@@ -357,24 +366,39 @@ public sealed class ConfigCommandLoader
                 .Where(secret => !string.IsNullOrWhiteSpace(secret))
                 .Select(secret => secret!)
                 .ToArray();
+            var hostPasswordSecrets = OperatingSystem.IsWindows()
+                ? resolvedSteps
+                    .Where(step => !string.IsNullOrWhiteSpace(step.User) &&
+                        !string.IsNullOrWhiteSpace(step.PasswordSecret))
+                    .Select(step => _templateRenderer.Render(step.PasswordSecret!, context))
+                    .Where(secret => !string.IsNullOrWhiteSpace(secret) &&
+                        !secret.Contains("{{", StringComparison.Ordinal))
+                    .ToArray()
+                : [];
+            var hostPasswordCollectionSecrets = hostPasswordSecrets
+                .Where(name => secretConfig.Secrets?.Items is not { } configuredItems ||
+                    !configuredItems.Keys.Contains(name, StringComparer.OrdinalIgnoreCase))
+                .Where(secretResolver.MayBeProvidedByCollection)
+                .ToArray();
             var environmentSecretsToPreflight = commandConfig.UsesEnvironment == true &&
-                config.Secrets?.Items is { } secretItems
+                secretConfig.Secrets?.Items is { } secretItems
                     ? deferredEnvironmentSecretNames
                         .Where(name => secretItems.TryGetValue(name, out var definition) &&
-                            (definition.Required ?? config.Secrets.Defaults?.Required ?? true))
+                            (definition.Required ?? secretConfig.Secrets.Defaults?.Required ?? true))
                         .ToArray()
                     : [];
             var requiredSecrets = (normalizedCommandConfig.RequiredSecrets ?? [])
                 .Concat(baseRequiredSecretNames)
                 .Concat(mountedSecrets)
+                .Concat(hostPasswordCollectionSecrets)
                 .Concat(environmentSecretsToPreflight)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
             var optionalEnvironmentSecretsToPreflight = commandConfig.UsesEnvironment == true &&
-                config.Secrets?.Items is { } environmentSecretItems
+                secretConfig.Secrets?.Items is { } environmentSecretItems
                     ? deferredEnvironmentSecretNames
                         .Where(name => environmentSecretItems.TryGetValue(name, out var definition) &&
-                            !(definition.Required ?? config.Secrets.Defaults?.Required ?? true) &&
+                            !(definition.Required ?? secretConfig.Secrets.Defaults?.Required ?? true) &&
                             (!string.IsNullOrWhiteSpace(definition.MapToEnv) ||
                              definition.MapToEnvs is { Count: > 0 }) &&
                             !requiredSecrets.Contains(name, StringComparer.OrdinalIgnoreCase))
@@ -384,6 +408,7 @@ public sealed class ConfigCommandLoader
                 requiredSecrets,
                 deferredEnvironmentSecretNames,
                 optionalEnvironmentSecretsToPreflight,
+                commandConfig.UsesEnvironment == true,
                 cancellationToken);
             if (!secretPreflight.Success)
             {
@@ -407,9 +432,10 @@ public sealed class ConfigCommandLoader
 
             context = context with
             {
-                ResolvedSecrets = new Dictionary<string, string>(secretPreflight.ResolvedValues, StringComparer.OrdinalIgnoreCase),
-                SecretMetadata = new Dictionary<string, SecretResolutionMetadata>(secretPreflight.Metadata, StringComparer.OrdinalIgnoreCase),
-                MappedSecretEnvironment = new Dictionary<string, string>(secretPreflight.MappedEnvironment, StringComparer.Ordinal),
+                ResolvedSecrets = secretPreflight.ResolvedValues,
+                SecretMaskingValues = secretPreflight.AllResolvedValues ?? secretPreflight.ResolvedValues,
+                SecretMetadata = secretPreflight.Metadata,
+                MappedSecretEnvironment = secretPreflight.MappedEnvironment,
             };
             var resolvedOutputs = BuildOutputsContext(config, context);
             context = context with { ResolvedOutputs = resolvedOutputs };
@@ -421,6 +447,7 @@ public sealed class ConfigCommandLoader
 
             // Group consecutive parallel steps; sequential steps are singleton groups
             var stepGroups = GroupSteps(resolvedSteps);
+            var structuredErrors = new List<RexoError>();
 
             foreach (var group in stepGroups)
             {
@@ -465,6 +492,7 @@ public sealed class ConfigCommandLoader
                 foreach (var (stepConfig, stepResult) in executed)
                 {
                     stepResults.Add(stepResult);
+                    structuredErrors.AddRange(stepResult.StructuredErrors);
                     currentContext = currentContext.WithStep(stepResult);
 
                     if (stepResult.Outputs.TryGetValue("__version", out var versionObj) &&
@@ -507,6 +535,7 @@ public sealed class ConfigCommandLoader
                     Version = currentContext.Version,
                     Artifacts = artifactEntries,
                     PushDecisions = pushDecisionEntries,
+                    StructuredErrors = structuredErrors,
                 }
                 : new CommandResult(
                     commandName,
@@ -519,6 +548,7 @@ public sealed class ConfigCommandLoader
                     Version = currentContext.Version,
                     Artifacts = artifactEntries,
                     PushDecisions = pushDecisionEntries,
+                    StructuredErrors = structuredErrors,
                 };
 
             if (emitCommandManifest)

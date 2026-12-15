@@ -6,13 +6,33 @@ using System.Text.Json;
 using Rexo.Core.Abstractions;
 using Rexo.Core.Models;
 
-internal sealed class GitLabSecretProvider : ISecretProvider
+internal sealed class GitLabSecretProvider : ISecretProvider, ISecretCollectionProvider
 {
     private static readonly HttpClient HttpClient = new();
     private static readonly string[] DefaultTokenPrecedence = ["token", "tokenEnv", "ciJobToken", "gitlabToken"];
     private static readonly string[] DefaultOidcPrecedence = ["oidcToken", "oidcTokenEnv", "ciJobJwtV2", "ciJobJwt"];
 
     public string Type => "gitlab";
+
+    public Task<SecretCollectionResolution> ResolveCollectionAsync(
+        SecretCollectionRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.Settings is { Count: > 0 } settings &&
+            settings.TryGetValue("mode", out var mode) &&
+            !string.IsNullOrWhiteSpace(mode) &&
+            !string.Equals(mode, "env", StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.FromResult(new SecretCollectionResolution(
+                false,
+                Type,
+                "gitlab",
+                error: $"GitLab collection mode '{mode}' is unsupported. Use mode env.",
+                failureKind: SecretCollectionFailureKind.UnsupportedCapability));
+        }
+
+        return new EnvironmentSecretCollectionProvider(Type).ResolveCollectionAsync(request, cancellationToken);
+    }
 
     public async Task<SecretResolution> ResolveAsync(SecretRequest request, CancellationToken cancellationToken)
     {

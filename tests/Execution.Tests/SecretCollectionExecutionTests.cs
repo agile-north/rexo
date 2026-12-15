@@ -404,6 +404,74 @@ public sealed class SecretCollectionExecutionTests
     }
 
     [Fact]
+    public async Task TwoUnrestrictedCollectionsIndependentlySatisfyRequiredMembers()
+    {
+        var database = new FakeCollectionProvider("database",
+            new Dictionary<string, string> { ["DATABASE_PASSWORD"] = "database-secret" });
+        var publishing = new FakeCollectionProvider("publishing",
+            new Dictionary<string, string> { ["NUGET_API_KEY"] = "publishing-secret" });
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(database);
+        registry.Register(publishing);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["database"] = new() { Provider = "database", Required = true },
+                    ["publishing"] = new() { Provider = "publishing", Required = true },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(
+            ["DATABASE_PASSWORD", "NUGET_API_KEY"],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            CancellationToken.None);
+
+        Assert.True(preflight.Success);
+        Assert.Equal("database-secret", await resolver.GetSecretValueAsync("DATABASE_PASSWORD", CancellationToken.None));
+        Assert.Equal("publishing-secret", await resolver.GetSecretValueAsync("NUGET_API_KEY", CancellationToken.None));
+        Assert.Equal(1, database.Calls);
+        Assert.Equal(1, publishing.Calls);
+    }
+
+    [Fact]
+    public async Task ReversedUnrestrictedCollectionDeclarationOrderProducesSameRegistry()
+    {
+        var first = new FakeCollectionProvider("first",
+            new Dictionary<string, string> { ["FIRST_SECRET"] = "first-value" });
+        var second = new FakeCollectionProvider("second",
+            new Dictionary<string, string> { ["SECOND_SECRET"] = "second-value" });
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(first);
+        registry.Register(second);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["second"] = new() { Provider = "second", Required = true },
+                    ["first"] = new() { Provider = "first", Required = true },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(
+            ["FIRST_SECRET", "SECOND_SECRET"],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            CancellationToken.None);
+
+        Assert.True(preflight.Success);
+        Assert.Equal("first-value", await resolver.GetSecretValueAsync("FIRST_SECRET", CancellationToken.None));
+        Assert.Equal("second-value", await resolver.GetSecretValueAsync("SECOND_SECRET", CancellationToken.None));
+    }
+
+    [Fact]
     public async Task ConcurrentLookupsShareOneCollectionSnapshot()
     {
         var registry = SecretProviderRegistry.CreateDefault();

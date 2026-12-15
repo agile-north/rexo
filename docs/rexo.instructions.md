@@ -206,8 +206,8 @@ rx config sources            # show which config files were loaded
 rx config resolved           # show the final merged config as JSON
 rx doctor                    # check tool and provider availability
 rx check [--strict]          # inspect config/tool readiness; warnings fail only with --strict
-rx secrets doctor            # inspect secret configuration without resolving values
-rx secrets preflight         # resolve configured secrets and check provider availability
+rx secrets doctor            # diagnose active secret resolution and provider availability
+rx secrets preflight         # validate required secret availability and execution readiness
 rx policies list             # list importable embedded policies
 rx policies show github-release # inspect the shipped GitHub release policy
 ```

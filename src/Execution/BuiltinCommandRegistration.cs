@@ -56,7 +56,7 @@ public static class BuiltinCommandRegistration
             Task.FromResult(RunCompletion(invocation, config)));
 
         registry.RegisterBuiltin("secrets doctor", async (invocation, ct) =>
-            await RunSecretsDoctorAsync(invocation, config, resolveProviders: false, ct));
+            await RunSecretsDoctorAsync(invocation, config, resolveProviders: true, ct));
 
         registry.RegisterBuiltin("secrets preflight", async (invocation, ct) =>
             await RunSecretsDoctorAsync(invocation, config, resolveProviders: true, ct));
@@ -769,7 +769,7 @@ public static class BuiltinCommandRegistration
         lines.Add("  restore              Verify configured policy sources against the lockfile");
         lines.Add("  update               Resolve and refresh the policy lockfile");
         lines.Add("  promote              Promote a verified local file artifact");
-        lines.Add("  secrets doctor       Inspect secret configuration without resolving values");
+        lines.Add("  secrets doctor       Diagnose active secret resolution and provider availability");
         lines.Add("  secrets preflight    Resolve and validate configured secret values");
         lines.Add("  capabilities         Show runtime capability contract and supported features");
         lines.Add("  init                 Create a starter rexo config");

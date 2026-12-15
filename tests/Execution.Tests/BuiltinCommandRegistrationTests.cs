@@ -855,7 +855,7 @@ public sealed class BuiltinCommandRegistrationTests
     }
 
     [Fact]
-    public async Task SecretsDoctorDoesNotResolveConfiguredCollections()
+    public async Task SecretsDoctorResolvesConfiguredCollections()
     {
         var envName = $"REXO_DOCTOR_SECRET_{Guid.NewGuid():N}";
         var original = Environment.GetEnvironmentVariable(envName);
@@ -883,9 +883,10 @@ public sealed class BuiltinCommandRegistrationTests
             var result = await executor.ExecuteAsync("secrets doctor", EmptyInvocation(), CancellationToken.None);
 
             Assert.True(result.Success);
-            Assert.Contains("configured-not-checked", result.Message ?? string.Empty, StringComparison.Ordinal);
+            Assert.Contains("registered", result.Message ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain("configured-not-checked", result.Message ?? string.Empty, StringComparison.Ordinal);
             Assert.DoesNotContain("must-not-be-read", result.Message ?? string.Empty, StringComparison.Ordinal);
-            Assert.Contains("selected=0", result.Message ?? string.Empty, StringComparison.Ordinal);
+            Assert.Contains("selected=1", result.Message ?? string.Empty, StringComparison.Ordinal);
         }
         finally
         {

@@ -292,10 +292,29 @@ Environment IDs are recommended because names are not unique. Rexo inherits the 
 
 Maintainers can verify the parser with a dedicated test Environment and synthetic values:
 
-1. Create a test Environment with `API_KEY` set to `synthetic-api-key-123`, `MULTILINE` set to `line-one\nline-two`, and `WHITESPACE` set to `  synthetic value  `. Mark at least one test value concealed.
-2. With `op` 2.43.0 or newer and an approved test account, run `op environment secret list <environment-id> --reveal --format=json`. Confirm the actual JSON structure contains each member name and revealed value, preserves whitespace and newlines, and reports concealed status. The array-of-objects form with `name` and `value` is Rexo's current parser expectation, not an upstream contract verified here.
-3. Configure the `application` collection shown above with that Environment ID and run `rx secrets preflight`. In a temporary test command, compare the imported values byte-for-byte; never use production values or paste real output into logs or review comments.
-4. Record the CLI version, exact output shape, concealed-value behavior, and authentication mode tested. Repeat separately for any service-account or Connect mode before documenting it as supported.
+1. Run `op --version` and update to a supported stable CLI 2.43.0 or newer if necessary.
+2. Create a dedicated non-production test Environment with `API_KEY` set to `synthetic-api-key-123`, `MULTILINE` set to `line-one\nline-two`, and `WHITESPACE` set to `  synthetic value  `. Mark at least one test value concealed.
+3. Run `op environment secret list <environment-id> --reveal --format=json`. Confirm the actual JSON structure contains each member name and revealed value, preserves whitespace and newlines, and reports concealed status. The array-of-objects form with `name` and `value` is Rexo's current parser expectation, not an upstream contract verified here.
+4. Save this complete minimal Rexo configuration as `.rexo/rexo.yaml`, replacing only `<environment-id>`:
+
+```yaml
+$schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
+schemaVersion: "1.0"
+
+secrets:
+  providers:
+    op:
+      type: 1password
+  collections:
+    application:
+      providerRef: op
+      selector: "<environment-id>"
+      mapToEnv: true
+```
+
+5. Run `rx secrets doctor` for active provider/authentication diagnostics, then `rx secrets preflight` for execution readiness.
+6. In a temporary test command, compare the imported values byte-for-byte; never use production values or paste real output into logs or review comments.
+7. Record the CLI version, exact output shape, concealed-value behavior, and authentication mode tested. Repeat separately for service-account or Connect mode before documenting either mode as supported.
 
 Do not treat existing `op read` service-account or Connect support as evidence that Developer Environments support those authentication modes.
 
@@ -530,8 +549,8 @@ rx secrets preflight
 
 Behavior:
 
-- `rx secrets doctor` validates collection configuration and reports configured provider/route and exposure metadata without retrieving secret values or contacting providers.
-- `rx secrets preflight` actively resolves configured individual secrets and applicable collections, including optional collections, to check current availability.
+- `rx secrets doctor` actively resolves and diagnoses configured individual secrets and applicable collections, including provider availability and authentication failures.
+- `rx secrets preflight` validates required secret availability and execution readiness, including applicable collections and optional collection diagnostics.
 - Reports collection provider, selected route, origin, required/optional status, registration state, member counts and safe logical names; item diagnostics include template and `mapToEnv` metadata.
 - Never prints secret values.
 - Returns non-zero when structural configuration is invalid or required secrets are unresolved.

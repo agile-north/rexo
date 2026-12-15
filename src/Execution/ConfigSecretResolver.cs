@@ -460,7 +460,10 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             }
 
             var requiredMembers = requiredNameSet
-                .Where(secretName => GetSecretItem(secretName) is null && !_collectionValues.ContainsKey(secretName))
+                .Where(secretName =>
+                    GetSecretItem(secretName) is null &&
+                    !_collectionValues.ContainsKey(secretName) &&
+                    CollectionOwnsRequiredMember(collection, secretName))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var result = await ResolveCollectionCandidateAsync(name, collection, requiredMembers, cancellationToken);
             if (!result.Success)
@@ -478,7 +481,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 else if (neededByCommand)
                 {
                     var requiredNames = requiredNameSet
-                        .Where(secretName => CollectionMaySupply(collection, secretName))
+                        .Where(secretName => CollectionOwnsRequiredMember(collection, secretName))
                         .ToArray();
                     optionalFailures.Add((
                         name,
@@ -1305,14 +1308,6 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         }
 
         var missingCommandMembers = requiredMembers
-            .Where(name => CollectionMaySupply(
-                prefix,
-                stripPrefix,
-                includes,
-                excludes,
-                name,
-                sourceComparer,
-                sourceComparison))
             .Where(name => !logicalMembers.ContainsKey(name))
             .ToArray();
         if (missingCommandMembers.Length > 0)
@@ -2026,6 +2021,61 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 GetCollectionSourceComparer(providerType ?? string.Empty),
                 GetCollectionSourceComparison(providerType ?? string.Empty));
         });
+    }
+
+    private bool CollectionOwnsRequiredMember(
+        RepoSecretCollectionConfig collection,
+        string logicalName)
+    {
+        if (GetSecretItem(logicalName) is not null)
+        {
+            return false;
+        }
+
+        foreach (var route in BuildCollectionCandidates(collection))
+        {
+            if (!IsCandidateApplicable(route.Runtime))
+            {
+                continue;
+            }
+
+            var providerType = ResolveCollectionCandidateProviderType(route);
+            if (string.IsNullOrWhiteSpace(providerType))
+            {
+                continue;
+            }
+
+            var prefix = route.Prefix ?? collection.Prefix;
+            var stripPrefix = route.StripPrefix ?? collection.StripPrefix ?? false;
+            var include = route.Include ?? collection.Include;
+            var exclude = route.Exclude ?? collection.Exclude;
+            var sourceComparer = GetCollectionSourceComparer(providerType);
+            var sourceComparison = GetCollectionSourceComparison(providerType);
+
+            if (include is { Count: > 0 })
+            {
+                if (include.Any(sourceName =>
+                    exclude?.Contains(sourceName, sourceComparer) != true &&
+                    (string.IsNullOrEmpty(prefix) || sourceName.StartsWith(prefix, sourceComparison)) &&
+                    (stripPrefix && !string.IsNullOrEmpty(prefix)
+                        ? sourceName[prefix.Length..].Equals(logicalName, StringComparison.OrdinalIgnoreCase)
+                        : sourceName.Equals(logicalName, StringComparison.OrdinalIgnoreCase))))
+                {
+                    return true;
+                }
+            }
+            else if (!string.IsNullOrEmpty(prefix))
+            {
+                if (stripPrefix
+                    ? !string.IsNullOrEmpty(logicalName)
+                    : logicalName.StartsWith(prefix, sourceComparison))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static bool CollectionMaySupply(

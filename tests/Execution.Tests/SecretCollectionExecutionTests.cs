@@ -564,23 +564,31 @@ public sealed class SecretCollectionExecutionTests
     [Fact]
     public async Task ExcludedPrefixMemberDoesNotEstablishRequiredMemberOwnership()
     {
-        var provider = new FakeCollectionProvider("custom",
-            new Dictionary<string, string> { ["DB_PASSWORD"] = "database-secret" });
+        var excluded = new FakeCollectionProvider("excluded",
+            new Dictionary<string, string> { ["DB_PASSWORD"] = "excluded-secret" });
+        var supplying = new FakeCollectionProvider("supplying",
+            new Dictionary<string, string> { ["PASSWORD"] = "supplying-secret" });
         var registry = SecretProviderRegistry.CreateDefault();
-        registry.Register(provider);
+        registry.Register(excluded);
+        registry.Register(supplying);
         var config = new RepoConfig("collections", [], [])
         {
             Secrets = new RepoSecretsConfig
             {
                 Collections = new Dictionary<string, RepoSecretCollectionConfig>
                 {
-                    ["database"] = new()
+                    ["excluded"] = new()
                     {
-                        Provider = "custom",
+                        Provider = "excluded",
                         Prefix = "DB_",
                         StripPrefix = true,
-                        Include = ["DB_PASSWORD"],
                         Exclude = ["DB_PASSWORD"],
+                        Required = false,
+                    },
+                    ["supplying"] = new()
+                    {
+                        Provider = "supplying",
+                        Include = ["PASSWORD"],
                         Required = true,
                     },
                 },
@@ -593,7 +601,85 @@ public sealed class SecretCollectionExecutionTests
             new HashSet<string>(StringComparer.OrdinalIgnoreCase),
             CancellationToken.None);
 
-        Assert.False(preflight.Success);
+        Assert.True(preflight.Success);
+        Assert.Equal("supplying-secret", await resolver.GetSecretValueAsync("PASSWORD", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task NonStrippedExcludedPrefixMemberDoesNotEstablishOwnership()
+    {
+        var excluded = new FakeCollectionProvider("excluded",
+            new Dictionary<string, string> { ["DB_PASSWORD"] = "excluded-secret" });
+        var supplying = new FakeCollectionProvider("supplying",
+            new Dictionary<string, string> { ["DB_PASSWORD"] = "supplying-secret" });
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(excluded);
+        registry.Register(supplying);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["excluded"] = new()
+                    {
+                        Provider = "excluded",
+                        Prefix = "DB_",
+                        StripPrefix = false,
+                        Exclude = ["DB_PASSWORD"],
+                        Required = false,
+                    },
+                    ["supplying"] = new()
+                    {
+                        Provider = "supplying",
+                        Include = ["DB_PASSWORD"],
+                        Required = true,
+                    },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(
+            ["DB_PASSWORD"],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            CancellationToken.None);
+
+        Assert.True(preflight.Success);
+        Assert.Equal("supplying-secret", await resolver.GetSecretValueAsync("DB_PASSWORD", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task InactiveEnvironmentCollectionDoesNotInfluenceRepositoryOwnership()
+    {
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(new FakeCollectionProvider("repository",
+            new Dictionary<string, string> { ["PASSWORD"] = "repository-secret" }));
+        registry.Register(new FakeCollectionProvider("production",
+            new Dictionary<string, string> { ["PASSWORD"] = "production-secret" }));
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["repository"] = new() { Provider = "repository", Include = ["PASSWORD"], Required = true },
+                    ["production"] = new() { Provider = "production", Include = ["PASSWORD"], Required = false },
+                },
+            },
+            EnvironmentSpecificSecretCollectionNames = new HashSet<string>(["production"], StringComparer.OrdinalIgnoreCase),
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(
+            ["PASSWORD"],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            Array.Empty<string>(),
+            activateEnvironmentCollections: false,
+            cancellationToken: CancellationToken.None);
+
+        Assert.True(preflight.Success);
+        Assert.Equal("repository-secret", await resolver.GetSecretValueAsync("PASSWORD", CancellationToken.None));
     }
 
     [Fact]

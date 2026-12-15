@@ -158,18 +158,17 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             errors,
             cancellationToken);
         var optionalNameSet = new HashSet<string>(optionalNames, StringComparer.OrdinalIgnoreCase);
-        foreach (var requiredName in requiredNameSet)
+        foreach (var requiredName in requiredNameSet.Where(requiredName =>
+            GetSecretItem(requiredName) is null &&
+            !_collectionValues.ContainsKey(requiredName)))
         {
-            if (GetSecretItem(requiredName) is null && !_collectionValues.ContainsKey(requiredName))
+            errors.Add(new RexoError(
+                ErrorCodes.SecretResolutionFailed,
+                $"Required secret '{requiredName}' is not defined by an individual secret or collection.")
             {
-                errors.Add(new RexoError(
-                    ErrorCodes.SecretResolutionFailed,
-                    $"Required secret '{requiredName}' is not defined by an individual secret or collection.")
-                {
-                    Source = $"secrets.collections/{requiredName}",
-                    SuggestedFix = "Declare this logical secret under secrets.items, configure an applicable collection, or remove it from requiredSecrets.",
-                });
-            }
+                Source = $"secrets.collections/{requiredName}",
+                SuggestedFix = "Declare this logical secret under secrets.items, configure an applicable collection, or remove it from requiredSecrets.",
+            });
         }
 
         if (items is null || items.Count == 0)
@@ -347,12 +346,11 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         CancellationToken cancellationToken)
     {
         var cachePolicy = ResolveCachePolicy(item);
-        if (cachePolicy.Enabled && _cache.TryGetValue(name, out var cached))
+        if (cachePolicy.Enabled &&
+            _cache.TryGetValue(name, out var cached) &&
+            !IsCacheExpired(cached, cachePolicy))
         {
-            if (!IsCacheExpired(cached, cachePolicy))
-            {
-                return cached;
-            }
+            return cached;
         }
 
         var result = await ResolveFromCandidateChainAsync(name, item, cachePolicy, cancellationToken);
@@ -450,7 +448,8 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             .Where(pair => !environmentNames.Contains(pair.Key) || activateEnvironmentCollections)
             .OrderBy(pair => environmentNames.Contains(pair.Key) ? 0 : 1)
             .ThenBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase);
-        foreach (var (name, collection) in eligible)
+        var eligibleCollections = eligible.ToArray();
+        foreach (var (name, collection) in eligibleCollections)
         {
             if (_registeredCollections.Contains(name))
             {
@@ -470,7 +469,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 .Where(secretName =>
                     GetSecretItem(secretName) is null &&
                     !_collectionValues.ContainsKey(secretName) &&
-                    CollectionOwnsRequiredMember(name, collection, secretName))
+                    CollectionOwnsRequiredMember(name, collection, secretName, eligibleCollections))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             var result = await ResolveCollectionCandidateAsync(name, collection, requiredMembers, cancellationToken);
             if (!result.Success)
@@ -488,7 +487,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 else if (neededByCommand)
                 {
                     var requiredNames = requiredNameSet
-                        .Where(secretName => CollectionOwnsRequiredMember(name, collection, secretName))
+                        .Where(secretName => CollectionOwnsRequiredMember(name, collection, secretName, eligibleCollections))
                         .ToArray();
                     optionalFailures.Add((
                         name,
@@ -2037,7 +2036,8 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
     private bool CollectionOwnsRequiredMember(
         string collectionName,
         RepoSecretCollectionConfig collection,
-        string logicalName)
+        string logicalName,
+        IReadOnlyCollection<KeyValuePair<string, RepoSecretCollectionConfig>> eligibleCollections)
     {
         if (GetSecretItem(logicalName) is not null)
         {
@@ -2046,12 +2046,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
 
         var knownOwners = new List<string>();
         var potentialOwners = new List<string>();
-        if (_config.Secrets?.Collections is not { Count: > 0 } collections)
-        {
-            return false;
-        }
-
-        foreach (var (candidateName, candidateCollection) in collections)
+        foreach (var (candidateName, candidateCollection) in eligibleCollections)
         {
             var ownership = GetCollectionRequiredMemberOwnership(
                 candidateCollection,
@@ -2104,21 +2099,24 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
 
             if (include is { Count: > 0 })
             {
-                known |= include.Any(sourceName =>
-                    exclude?.Contains(sourceName, sourceComparer) != true &&
-                    (string.IsNullOrEmpty(prefix) || sourceName.StartsWith(prefix, sourceComparison)) &&
-                    (stripPrefix && !string.IsNullOrEmpty(prefix)
-                        ? sourceName[prefix.Length..].Equals(logicalName, StringComparison.OrdinalIgnoreCase)
-                        : sourceName.Equals(logicalName, StringComparison.OrdinalIgnoreCase)));
+                known |= CollectionMaySupply(
+                    prefix,
+                    stripPrefix,
+                    include,
+                    exclude,
+                    logicalName,
+                    sourceComparer,
+                    sourceComparison);
             }
             else if (!string.IsNullOrEmpty(prefix) && stripPrefix)
             {
-                potential = true;
+                var sourceName = prefix + logicalName;
+                potential |= exclude?.Contains(sourceName, sourceComparer) != true;
             }
             else if (!string.IsNullOrEmpty(prefix) &&
                 logicalName.StartsWith(prefix, sourceComparison))
             {
-                known = true;
+                known = exclude?.Contains(logicalName, sourceComparer) != true;
             }
         }
 

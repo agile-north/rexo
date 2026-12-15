@@ -176,9 +176,9 @@ For GitHub Actions, explicitly map the repository or environment secrets into th
 ```yaml
 - name: Run configured publish command
   env:
-    NUGET_API_KEY: {{ secrets.NUGET_API_KEY }}
-    DOCKER_LOGIN_USERNAME: {{ secrets.DOCKER_LOGIN_USERNAME }}
-    DOCKER_LOGIN_PASSWORD: {{ secrets.DOCKER_LOGIN_PASSWORD }}
+    NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+    DOCKER_LOGIN_USERNAME: ${{ secrets.DOCKER_LOGIN_USERNAME }}
+    DOCKER_LOGIN_PASSWORD: ${{ secrets.DOCKER_LOGIN_PASSWORD }}
   run: rx publish
 ```
 

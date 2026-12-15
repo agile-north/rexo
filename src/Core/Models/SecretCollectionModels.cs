@@ -45,7 +45,14 @@ public sealed class SecretCollectionResolution
         bool stripPrefix = false,
         IReadOnlyList<string>? include = null,
         IReadOnlyList<string>? exclude = null,
-        SecretCollectionFailureKind failureKind = SecretCollectionFailureKind.None)
+        SecretCollectionFailureKind failureKind = SecretCollectionFailureKind.None,
+        bool safeDiagnostic = false,
+        string? providerRef = null,
+        string? route = null,
+        int selectedMemberCount = 0,
+        int importedMemberCount = 0,
+        int overriddenMemberCount = 0,
+        IReadOnlyList<string>? memberNames = null)
     {
         Success = success;
         Provider = provider;
@@ -57,6 +64,13 @@ public sealed class SecretCollectionResolution
         Include = include;
         Exclude = exclude;
         FailureKind = failureKind;
+        SafeDiagnostic = safeDiagnostic;
+        ProviderRef = providerRef;
+        Route = route;
+        SelectedMemberCount = selectedMemberCount;
+        ImportedMemberCount = importedMemberCount;
+        OverriddenMemberCount = overriddenMemberCount;
+        MemberNames = memberNames;
     }
 
     public bool Success { get; }
@@ -64,9 +78,18 @@ public sealed class SecretCollectionResolution
     public string Source { get; }
     [JsonIgnore]
     public IReadOnlyDictionary<string, string>? Members { get; }
+    [JsonIgnore]
     public string? Error { get; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public SecretCollectionFailureKind FailureKind { get; }
+    [JsonIgnore]
+    public bool SafeDiagnostic { get; }
+    public string? ProviderRef { get; }
+    public string? Route { get; }
+    public int SelectedMemberCount { get; }
+    public int ImportedMemberCount { get; }
+    public int OverriddenMemberCount { get; }
+    public IReadOnlyList<string>? MemberNames { get; }
     [JsonIgnore]
     public string? Prefix { get; }
     [JsonIgnore]

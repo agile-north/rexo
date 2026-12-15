@@ -431,7 +431,8 @@
         },
         "runtime": {
           "type": "string",
-          "description": "Runtime filter for the candidate. Use local, ci, or a CI provider name such as github-actions."
+          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines"],
+          "description": "Runtime filter for the candidate."
         }
       }
     },
@@ -448,16 +449,22 @@
         "providerRef": { "type": "string", "description": "Reference to a named provider declared under secrets.providers." },
         "provider": { "type": "string", "description": "Inline provider type override." },
         "selector": { "type": "string", "description": "Selector override for this route." },
-        "runtime": { "type": "string", "description": "Runtime filter for the candidate." },
+        "runtime": {
+          "type": "string",
+          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines"],
+          "description": "Runtime filter for the candidate."
+        },
         "prefix": { "type": "string", "minLength": 1, "description": "Route-specific collection source name prefix." },
         "stripPrefix": { "type": "boolean", "description": "Route-specific prefix removal." },
         "include": {
           "type": "array",
+          "minItems": 1,
           "items": { "type": "string", "minLength": 1 },
           "description": "Route-specific source member allowlist."
         },
         "exclude": {
           "type": "array",
+          "minItems": 1,
           "items": { "type": "string", "minLength": 1 },
           "description": "Route-specific source member exclusion list."
         },
@@ -563,11 +570,13 @@
         "stripPrefix": { "type": "boolean", "default": false, "description": "Remove the matching prefix from imported logical names." },
         "include": {
           "type": "array",
+          "minItems": 1,
           "items": { "type": "string", "minLength": 1 },
           "description": "Explicit source member allowlist."
         },
         "exclude": {
           "type": "array",
+          "minItems": 1,
           "items": { "type": "string", "minLength": 1 },
           "description": "Explicit source member exclusion list."
         },

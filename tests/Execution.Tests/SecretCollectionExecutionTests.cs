@@ -76,6 +76,110 @@ public sealed class SecretCollectionExecutionTests
     }
 
     [Fact]
+    public async Task CollectionDoesNotInheritIndividualOnePasswordSelector()
+    {
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Defaults = new RepoSecretDefaultsConfig
+                {
+                    ProviderChain =
+                    [
+                        new RepoSecretProviderRouteConfig
+                        {
+                            Provider = "1password",
+                            Selector = "op://Development/Database/password",
+                        },
+                    ],
+                },
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = new(),
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(
+            config,
+            new Dictionary<string, string>(),
+            SecretProviderRegistry.CreateDefault());
+
+        var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.False(preflight.Success);
+        Assert.Contains(preflight.Errors, error =>
+            error.Message.Contains("1Password collection resolution requires a selector", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task OptionalCollectionRejectsUnsupportedRuntimeAndEmptyFiltersStructurally()
+    {
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["optional"] = new()
+                    {
+                        Required = false,
+                        ProviderChain =
+                        [
+                            new RepoSecretCollectionRouteConfig
+                            {
+                                Provider = "env",
+                                Runtime = "github-action",
+                                Prefix = "APP_",
+                                Include = [],
+                            },
+                        ],
+                    },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(
+            config,
+            new Dictionary<string, string>(),
+            SecretProviderRegistry.CreateDefault());
+
+        var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.False(preflight.Success);
+        Assert.Contains(preflight.Errors, error =>
+            error.Message.Contains("runtime 'github-action' is not supported", StringComparison.Ordinal));
+        Assert.Contains(preflight.Errors, error =>
+            error.Message.Contains("include and exclude lists must be omitted", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task OptionalCollectionRejectsWhitespaceProviderAndControlPrefixBeforeResolution()
+    {
+        var provider = new FakeCollectionProvider("custom",
+            new Dictionary<string, string> { ["APP_API_KEY"] = "value" });
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(provider);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Defaults = new RepoSecretDefaultsConfig { Provider = "custom" },
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["optional"] = new() { Provider = " ", Prefix = "APP_\n", Required = false },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.False(preflight.Success);
+        Assert.Equal(0, provider.Calls);
+        Assert.Contains(preflight.Errors, error => error.Message.Contains("provider and providerRef", StringComparison.Ordinal));
+        Assert.Contains(preflight.Errors, error => error.Message.Contains("prefix must not", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ExplicitDiagnosticsActivateOptionalCollections()
     {
         const string variableName = "OPTIONAL_COLLECTION_SECRET";
@@ -250,6 +354,81 @@ public sealed class SecretCollectionExecutionTests
             Assert.Equal("second-api", await resolver.GetSecretValueAsync("API_KEY", CancellationToken.None));
             Assert.Equal("second-database", await resolver.GetSecretValueAsync("DATABASE_PASSWORD", CancellationToken.None));
         }
+
+    [Fact]
+    public async Task CommandRequiredTransformedMembersParticipateInCollectionFallback()
+    {
+        var first = new FakeCollectionProvider("first",
+            new Dictionary<string, string> { ["APP_DATABASE_PASSWORD"] = "first-database" });
+        var second = new FakeCollectionProvider("second",
+            new Dictionary<string, string>
+            {
+                ["APP_DATABASE_PASSWORD"] = "second-database",
+                ["APP_API_KEY"] = "second-api",
+            });
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(first);
+        registry.Register(second);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = new()
+                    {
+                        ProviderChain =
+                        [
+                            new RepoSecretCollectionRouteConfig { Provider = "first" },
+                            new RepoSecretCollectionRouteConfig { Provider = "second" },
+                        ],
+                        Prefix = "APP_",
+                        StripPrefix = true,
+                        MapToEnv = true,
+                    },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(
+            ["DATABASE_PASSWORD", "API_KEY"],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            CancellationToken.None);
+
+        Assert.True(preflight.Success);
+        Assert.Equal(1, first.Calls);
+        Assert.Equal(1, second.Calls);
+        Assert.Equal("second-database", await resolver.GetSecretValueAsync("DATABASE_PASSWORD", CancellationToken.None));
+        Assert.Equal("second-api", await resolver.GetSecretValueAsync("API_KEY", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ConcurrentLookupsShareOneCollectionSnapshot()
+    {
+        var registry = SecretProviderRegistry.CreateDefault();
+        var provider = new FakeCollectionProvider(
+            "custom",
+            new Dictionary<string, string> { ["API_KEY"] = "collection-value" });
+        registry.Register(provider);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = new() { Provider = "custom", Required = false },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 20)
+            .Select(_ => resolver.GetSecretValueAsync("API_KEY", CancellationToken.None)));
+
+        Assert.All(results, value => Assert.Equal("collection-value", value));
+        Assert.Equal(1, provider.Calls);
+    }
 
         [Fact]
         public async Task OptionalCollectionActivatesForPrefixTransformedRequiredSecret()
@@ -513,7 +692,12 @@ public sealed class SecretCollectionExecutionTests
                 var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
 
                 Assert.False(preflight.Success);
-                Assert.Contains(preflight.Errors, error => error.Message.Contains("duplicate logical member", StringComparison.Ordinal));
+                var collision = Assert.Single(preflight.Errors, error =>
+                    error.Code == ErrorCodes.SecretResolutionFailed &&
+                    error.Message.Contains("duplicate logical member", StringComparison.Ordinal));
+                Assert.Contains("REXO_COLLECTION_CASE_LOGICAL", collision.Message, StringComparison.Ordinal);
+                Assert.DoesNotContain("upper-value", collision.Message, StringComparison.Ordinal);
+                Assert.DoesNotContain("lower-value", collision.Message, StringComparison.Ordinal);
             }
             finally
             {
@@ -578,6 +762,7 @@ public sealed class SecretCollectionExecutionTests
             Assert.True(preflight.Success);
             Assert.False(resolver.CollectionResolutions["optional"].Success);
             Assert.DoesNotContain("provider-secret-error", resolver.CollectionResolutions["optional"].Error ?? string.Empty, StringComparison.Ordinal);
+            Assert.Contains("provider is unavailable", resolver.CollectionResolutions["optional"].Error ?? string.Empty, StringComparison.Ordinal);
         }
 
         [Fact]
@@ -614,6 +799,52 @@ public sealed class SecretCollectionExecutionTests
             Assert.True(preflight.Success);
             Assert.Equal("environment-value", first);
             Assert.Equal(first, second);
+        }
+
+        [Fact]
+        public async Task LateEnvironmentCollectionDoesNotReplacePublishedRepositoryValue()
+        {
+            var registry = SecretProviderRegistry.CreateDefault();
+            registry.Register(new FakeCollectionProvider("repository",
+                new Dictionary<string, string> { ["API_KEY"] = "repository-value" }));
+            registry.Register(new FakeCollectionProvider("environment-provider",
+                new Dictionary<string, string> { ["API_KEY"] = "environment-value" }));
+            var config = new RepoConfig("collections", [], [])
+            {
+                Secrets = new RepoSecretsConfig
+                {
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                    {
+                        ["repository"] = new()
+                        {
+                            Provider = "repository",
+                            Required = true,
+                            MapToEnv = true,
+                        },
+                        ["production"] = new()
+                        {
+                            Provider = "environment-provider",
+                            Required = false,
+                        },
+                    },
+                },
+                EnvironmentSpecificSecretCollectionNames = new HashSet<string>(["production"], StringComparer.OrdinalIgnoreCase),
+            };
+            using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+            var preflight = await resolver.PreflightRequiredAsync(
+                Array.Empty<string>(),
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                Array.Empty<string>(),
+                activateEnvironmentCollections: true,
+                cancellationToken: CancellationToken.None);
+            var error = await Assert.ThrowsAsync<SecretResolutionException>(
+                () => resolver.GetSecretValueAsync("API_KEY", CancellationToken.None));
+
+            Assert.True(preflight.Success);
+            Assert.Contains(error.Errors, item =>
+                item.Message.Contains("cannot replace already-published repository member 'API_KEY'", StringComparison.Ordinal));
+            Assert.Equal("repository-value", resolver.MappedEnvironment["API_KEY"]);
         }
 
         [Fact]
@@ -737,14 +968,18 @@ public sealed class SecretCollectionExecutionTests
         IReadOnlyDictionary<string, string> members) : ISecretProvider, ISecretCollectionProvider
     {
         public string Type => type;
+        public int Calls { get; private set; }
 
         public Task<SecretResolution> ResolveAsync(SecretRequest request, CancellationToken cancellationToken) =>
             Task.FromResult(new SecretResolution(request.Name, false, null, Type, "test", "Not supported."));
 
         public Task<SecretCollectionResolution> ResolveCollectionAsync(
             SecretCollectionRequest request,
-            CancellationToken cancellationToken) =>
-            Task.FromResult(new SecretCollectionResolution(true, Type, "test", members));
+            CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(new SecretCollectionResolution(true, Type, "test", members));
+        }
     }
 
     private sealed class FailingCollectionProvider(string type) : ISecretProvider, ISecretCollectionProvider
@@ -762,6 +997,7 @@ public sealed class SecretCollectionExecutionTests
                 Type,
                 "test",
                 error: "provider-secret-error",
-                failureKind: SecretCollectionFailureKind.ProviderUnavailable));
+                failureKind: SecretCollectionFailureKind.ProviderUnavailable,
+                safeDiagnostic: true));
     }
 }

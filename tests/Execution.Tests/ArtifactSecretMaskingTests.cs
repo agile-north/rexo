@@ -5,7 +5,7 @@ using Rexo.Artifacts;
 public sealed class ArtifactSecretMaskingTests
 {
     [Fact]
-    public async Task ToolRunnerMasksEnvironmentCredentialsFromOutput()
+    public async Task ToolRunnerPreservesProgrammaticOutputForArtifactConsumers()
     {
         const string secret = "artifact-secret-value";
         var tool = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh";
@@ -21,7 +21,6 @@ public sealed class ArtifactSecretMaskingTests
             envOverrides: new Dictionary<string, string?> { ["REXO_TOOL_RUNNER_TOKEN"] = secret });
 
         Assert.Equal(0, result.ExitCode);
-        Assert.DoesNotContain(secret, result.Output, StringComparison.Ordinal);
-        Assert.Contains("***", result.Output, StringComparison.Ordinal);
+        Assert.Contains(secret, result.Output, StringComparison.Ordinal);
     }
 }

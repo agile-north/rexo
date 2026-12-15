@@ -56,10 +56,10 @@ public static class BuiltinCommandRegistration
             Task.FromResult(RunCompletion(invocation, config)));
 
         registry.RegisterBuiltin("secrets doctor", async (invocation, ct) =>
-            await RunSecretsDoctorAsync(invocation, config, ct));
+            await RunSecretsDoctorAsync(invocation, config, resolveProviders: false, ct));
 
         registry.RegisterBuiltin("secrets preflight", async (invocation, ct) =>
-            await RunSecretsDoctorAsync(invocation, config, ct));
+            await RunSecretsDoctorAsync(invocation, config, resolveProviders: true, ct));
 
         registry.RegisterBuiltin("capabilities", (_, _) =>
             Task.FromResult(RunCapabilities()));
@@ -769,8 +769,8 @@ public static class BuiltinCommandRegistration
         lines.Add("  restore              Verify configured policy sources against the lockfile");
         lines.Add("  update               Resolve and refresh the policy lockfile");
         lines.Add("  promote              Promote a verified local file artifact");
-        lines.Add("  secrets doctor       Validate and summarize configured secrets");
-        lines.Add("  secrets preflight    Alias for secrets doctor");
+        lines.Add("  secrets doctor       Inspect secret configuration without resolving values");
+        lines.Add("  secrets preflight    Resolve and validate configured secret values");
         lines.Add("  capabilities         Show runtime capability contract and supported features");
         lines.Add("  init                 Create a starter rexo config");
         lines.Add("  init detect          Preview auto detection and recommendations");
@@ -1356,48 +1356,71 @@ public static class BuiltinCommandRegistration
     private static async Task<CommandResult> RunSecretsDoctorAsync(
         CommandInvocation invocation,
         RepoConfig? config,
+        bool resolveProviders,
         CancellationToken cancellationToken)
     {
+        var commandName = resolveProviders ? "secrets preflight" : "secrets doctor";
+        var title = resolveProviders ? "Secrets preflight:" : "Secrets doctor:";
         if (config is null)
         {
-            return CommandResult.Ok("secrets doctor", "Secrets doctor:\n  No configured secrets found.");
+            return CommandResult.Ok(commandName, $"{title}\n  No configured secrets found.");
         }
 
         var items = config.Secrets?.Items;
         var collections = config.Secrets?.Collections;
         if (items is not { Count: > 0 } && collections is not { Count: > 0 })
         {
-            return CommandResult.Ok("secrets doctor", "Secrets doctor:\n  No configured secrets found.");
+            return CommandResult.Ok(commandName, $"{title}\n  No configured secrets found.");
         }
 
-        var fileEnvironment = RepositoryEnvironmentFiles.Load(invocation.WorkingDirectory);
+        var fileEnvironment = resolveProviders
+            ? RepositoryEnvironmentFiles.Load(invocation.WorkingDirectory)
+            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         using var resolver = new ConfigSecretResolver(config!, fileEnvironment, SecretProviderRegistry.CreateDefault());
-        var preflight = await resolver.PreflightRequiredAsync(
-            Array.Empty<string>(),
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
-            Array.Empty<string>(),
-            activateEnvironmentCollections: true,
-            cancellationToken,
-            activateOptionalCollections: true);
+        IReadOnlyList<RexoError> passiveErrors = resolveProviders
+            ? Array.Empty<RexoError>()
+            : resolver.ValidateCollectionConfigurations();
+        var preflight = resolveProviders
+            ? await resolver.PreflightRequiredAsync(
+                Array.Empty<string>(),
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                Array.Empty<string>(),
+                activateEnvironmentCollections: true,
+                cancellationToken,
+                activateOptionalCollections: true)
+            : new SecretPreflightResult(
+                passiveErrors.Count == 0,
+                passiveErrors,
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+                new Dictionary<string, SecretResolutionMetadata>(StringComparer.OrdinalIgnoreCase),
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
 
-        var lines = new List<string> { "Secrets doctor:" };
+        var lines = new List<string> { title };
         if (items is { Count: > 0 })
         {
             foreach (var (name, definition) in items.OrderBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase))
             {
                 var required = definition.Required
-                    ?? config.Secrets?.Defaults?.Required
+                    ?? config.Secrets!.Defaults?.Required
                     ?? true;
                 var exposeInTemplates = definition.ExposeInTemplates ?? true;
 
-                var resolved = preflight.Metadata.TryGetValue(name, out var metadata);
+                SecretResolutionMetadata? metadata = null;
+                if (resolveProviders && preflight.Metadata.TryGetValue(name, out var foundMetadata))
+                {
+                    metadata = foundMetadata;
+                }
+
+                var resolved = metadata is not null;
                 var provider = resolved
                     ? metadata!.Provider
                     : ResolveSecretProviderDisplay(config, definition);
                 var source = resolved ? metadata!.Source : "none";
-                var status = resolved
-                    ? "resolved"
-                    : (required ? "missing-required" : "unresolved-optional");
+                var status = !resolveProviders
+                    ? "configured-not-checked"
+                    : resolved
+                        ? "resolved"
+                        : (required ? "missing-required" : "unresolved-optional");
 
                 var details = new List<string>
                 {
@@ -1417,7 +1440,7 @@ public static class BuiltinCommandRegistration
                         : $"mapToEnvs={string.Join(", ", mappedEnvironmentNames)}");
                 }
 
-                lines.Add($"  [{(resolved ? "OK" : "WARN")}] {name}: {status} ({string.Join(", ", details)})");
+                lines.Add($"  [{(!resolveProviders ? "INFO" : resolved ? "OK" : "WARN")}] {name}: {status} ({string.Join(", ", details)})");
             }
         }
 
@@ -1425,16 +1448,58 @@ public static class BuiltinCommandRegistration
         {
             foreach (var (name, collection) in collections.OrderBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase))
             {
-                var required = collection.Required ?? config.Secrets?.Defaults?.Required ?? true;
-                var resolved = resolver.CollectionResolutions.TryGetValue(name, out var resolution);
-                var provider = resolved ? resolution!.Provider : ResolveCollectionProviderDisplay(collection);
+                var required = collection.Required ?? config.Secrets!.Defaults?.Required ?? true;
+                SecretCollectionResolution? resolution = null;
+                if (resolveProviders && resolver.CollectionResolutions.TryGetValue(name, out var foundResolution))
+                {
+                    resolution = foundResolution;
+                }
+
+                var resolved = resolution is not null;
+                var routeDescription = resolver.DescribeCollectionRoute(collection);
+                var provider = resolved ? resolution!.Provider : routeDescription.Provider;
                 var source = resolved && resolution!.Success ? resolution.Source : "none";
+                var providerRef = resolved
+                    ? resolution!.ProviderRef
+                    : routeDescription.ProviderRef;
+                var route = resolved
+                    ? resolution!.Route
+                    : routeDescription.Route;
+                var environmentSpecific = config.EnvironmentSpecificSecretCollectionNames?.Contains(name) == true;
                 var status = !resolved
-                    ? "not-activated"
+                    ? resolveProviders ? "not-activated" : "configured-not-checked"
                     : resolution!.Success
-                        ? "resolved"
+                        ? "registered"
                         : (required ? "unavailable-required" : "unavailable-optional");
-                lines.Add($"  [{(resolved && resolution!.Success ? "OK" : required && resolved ? "WARN" : "COLLECTION")}] {name}: {status} (provider={provider}, source={source}, required={(required ? "yes" : "no")}, templates={(collection.ExposeInTemplates == true ? "yes" : "no")}, mapToEnv={(collection.MapToEnv == true ? "yes" : "no")})");
+                lines.Add($"  [{(!resolveProviders ? "INFO" : resolved && resolution!.Success ? "OK" : required && resolved ? "WARN" : "COLLECTION")}] {name}");
+                lines.Add($"       provider={provider}");
+                lines.Add($"       providerRef={providerRef ?? "inline"}");
+                lines.Add($"       route={route}");
+                lines.Add($"       origin={(environmentSpecific ? "environment" : "repository")}");
+                lines.Add($"       scope={(environmentSpecific ? "active-environment" : "repository")}");
+                lines.Add($"       source={source}");
+                lines.Add($"       status={status}");
+                lines.Add($"       required={(required ? "yes" : "no")}");
+                lines.Add($"       selected={(resolved ? resolution!.SelectedMemberCount : 0)}");
+                lines.Add($"       imported={(resolved && resolution!.Success ? resolution.ImportedMemberCount : 0)}");
+                lines.Add($"       overridden={(resolved && resolution!.Success ? resolution.OverriddenMemberCount : 0)}");
+                lines.Add($"       mapToEnv={(collection.MapToEnv == true ? "yes" : "no")}");
+                lines.Add($"       templates={(collection.ExposeInTemplates == true ? "yes" : "no")}");
+                if (resolved && resolution!.Success && resolution.MemberNames is { Count: > 0 } memberNames)
+                {
+                    foreach (var memberName in memberNames)
+                    {
+                        lines.Add($"       {memberName}");
+                    }
+                }
+                else if (resolved && !resolution!.Success)
+                {
+                    lines.Add($"       reason={resolution.FailureKind.ToString().ToLowerInvariant()}");
+                    if (!string.IsNullOrWhiteSpace(resolution.Error))
+                    {
+                        lines.Add($"       detail={resolution.Error}");
+                    }
+                }
             }
         }
 
@@ -1450,14 +1515,21 @@ public static class BuiltinCommandRegistration
 
         var message = string.Join(Environment.NewLine, lines);
         var result = new CommandResult(
-            "secrets doctor",
+            commandName,
             preflight.Success,
             preflight.Success ? 0 : 9,
             message,
             new Dictionary<string, object?>
             {
                 ["secretsTotal"] = (items?.Count ?? 0) + (collections?.Count ?? 0),
+                ["itemCount"] = items?.Count ?? 0,
+                ["collectionCount"] = collections?.Count ?? 0,
                 ["resolvedCount"] = preflight.Metadata.Count,
+                ["resolvedItemCount"] = preflight.Metadata.Values.Count(metadata => metadata.Collection is null),
+                ["resolvedCollectionCount"] = resolver.CollectionResolutions.Values.Count(resolution => resolution.Success),
+                ["selectedCollectionMemberCount"] = resolver.CollectionResolutions.Values.Sum(resolution => resolution.SelectedMemberCount),
+                ["importedCollectionMemberCount"] = resolver.CollectionResolutions.Values.Sum(resolution => resolution.ImportedMemberCount),
+                ["overriddenCollectionMemberCount"] = resolver.CollectionResolutions.Values.Sum(resolution => resolution.OverriddenMemberCount),
                 ["errorCount"] = preflight.Errors.Count,
             })
         {
@@ -1465,26 +1537,6 @@ public static class BuiltinCommandRegistration
         };
 
         return result;
-    }
-
-    private static string ResolveCollectionProviderDisplay(RepoSecretCollectionConfig collection)
-    {
-        if (!string.IsNullOrWhiteSpace(collection.Provider))
-        {
-            return collection.Provider;
-        }
-
-        if (!string.IsNullOrWhiteSpace(collection.ProviderRef))
-        {
-            return "providerRef:" + collection.ProviderRef;
-        }
-
-        if (collection.ProviderChain is { Count: > 0 })
-        {
-            return "providerChain";
-        }
-
-        return "env";
     }
 
     private static string ResolveSecretProviderDisplay(RepoConfig config, RepoSecretConfig item)

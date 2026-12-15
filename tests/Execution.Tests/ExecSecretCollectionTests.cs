@@ -146,4 +146,32 @@ public sealed class ExecSecretCollectionTests
         Assert.Equal(SecretCollectionFailureKind.ProviderUnavailable, result.FailureKind);
         Assert.DoesNotContain("sensitive", JsonSerializer.Serialize(result), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task PrivateProcessCapturesStdoutButDoesNotReturnStderr()
+    {
+        var (command, args) = OperatingSystem.IsWindows()
+            ? ("powershell", new[] { "-NoProfile", "-NonInteractive", "-Command", "[Console]::Out.Write('safe-output'); [Console]::Error.WriteLine('synthetic-stderr-secret')" })
+            : ("/bin/sh", new[] { "-c", "printf safe-output; printf synthetic-stderr-secret >&2" });
+
+        var result = await PrivateSecretProcess.RunAsync(command, args, null, CancellationToken.None);
+
+        Assert.True(result.Started);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("safe-output", result.StandardOutput);
+        Assert.False(result.OutputLimitExceeded);
+        Assert.False(result.AuthenticationFailure);
+    }
+
+    [Fact]
+    public async Task PrivateProcessTerminatesWhenCancelled()
+    {
+        var (command, args) = OperatingSystem.IsWindows()
+            ? ("powershell", new[] { "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 30" })
+            : ("/bin/sh", new[] { "-c", "sleep 30" });
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => PrivateSecretProcess.RunAsync(command, args, null, cancellation.Token));
+    }
 }

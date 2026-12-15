@@ -47,7 +47,8 @@ Inspection is not command execution. It can still load config and policy sources
 | `rx config explain <property.path>` | Inspect effective property and applicable source layers with redaction |
 | `rx config materialize` | Materialize provider files (currently creates missing `GitVersion.yml` for the configured GitVersion provider); supports dry-run |
 | `rx environment resolve --json` | Explain environment selection |
-| `rx secrets doctor` / `rx secrets preflight` | Check configured secret resolution; may contact secret providers |
+| `rx secrets doctor` | Inspect secret configuration without contacting secret providers |
+| `rx secrets preflight` | Resolve configured secrets and check provider availability; may contact providers |
 | `rx update` | Refresh remote policy content lock |
 | `rx restore` | Verify locked policy sources without refreshing |
 | `rx --environment <name> promote <manifest>` | Promote one verified local file artifact; not remote deployment |

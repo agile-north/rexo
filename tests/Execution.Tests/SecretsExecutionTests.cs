@@ -792,7 +792,7 @@ public sealed class SecretsExecutionTests
         {
             Environment.SetEnvironmentVariable(envName, selectorValue);
 
-            var result = await ExecuteBuiltinCommandAsync(config, tempRoot, "secrets doctor");
+            var result = await ExecuteBuiltinCommandAsync(config, tempRoot, "secrets preflight");
 
             Assert.True(result.Success);
             Assert.Contains("provider=1password", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
@@ -979,7 +979,7 @@ public sealed class SecretsExecutionTests
             Environment.SetEnvironmentVariable("GITHUB_ACTIONS", null);
             Environment.SetEnvironmentVariable("CI", null);
 
-            var result = await ExecuteBuiltinCommandAsync(config, tempRoot, "secrets doctor");
+            var result = await ExecuteBuiltinCommandAsync(config, tempRoot, "secrets preflight");
 
             Assert.True(result.Success);
             Assert.Contains("provider=exec", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
@@ -1044,7 +1044,7 @@ public sealed class SecretsExecutionTests
             Environment.SetEnvironmentVariable("CI", "true");
             Environment.SetEnvironmentVariable("REXO_TEST_CHAIN_SECRET", "ci-chain-value");
 
-            var result = await ExecuteBuiltinCommandAsync(config, tempRoot, "secrets doctor");
+            var result = await ExecuteBuiltinCommandAsync(config, tempRoot, "secrets preflight");
 
             Assert.True(result.Success);
             Assert.Contains("provider=env", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
@@ -1096,7 +1096,7 @@ public sealed class SecretsExecutionTests
             Environment.SetEnvironmentVariable("CI", "true");
             Environment.SetEnvironmentVariable(envName, "gha-chain-value");
 
-            var result = await ExecuteBuiltinCommandAsync(config, tempRoot, "secrets doctor");
+            var result = await ExecuteBuiltinCommandAsync(config, tempRoot, "secrets preflight");
 
             Assert.True(result.Success);
             Assert.Contains("provider=github-actions", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
@@ -1149,7 +1149,7 @@ public sealed class SecretsExecutionTests
             Environment.SetEnvironmentVariable("TF_BUILD", "True");
             Environment.SetEnvironmentVariable(envName, "ado-chain-value");
 
-            var result = await ExecuteBuiltinCommandAsync(config, tempRoot, "secrets doctor");
+            var result = await ExecuteBuiltinCommandAsync(config, tempRoot, "secrets preflight");
 
             Assert.True(result.Success);
             Assert.Contains("provider=azure-devops", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
@@ -1205,7 +1205,7 @@ public sealed class SecretsExecutionTests
             Environment.SetEnvironmentVariable("CI", "true");
             Environment.SetEnvironmentVariable(envName, "gitlab-chain-value");
 
-            var result = await ExecuteBuiltinCommandAsync(config, tempRoot, "secrets doctor");
+            var result = await ExecuteBuiltinCommandAsync(config, tempRoot, "secrets preflight");
 
             Assert.True(result.Success);
             Assert.Contains("provider=gitlab-ci", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);

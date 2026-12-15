@@ -27,6 +27,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
     private readonly ConcurrentDictionary<string, SecretCollectionResolution> _collectionCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<RexoError> _mappingErrors = [];
     private readonly HashSet<string> _registeredCollections = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _publishedCollectionNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly CiInfo _ciInfo;
     private bool _activateEnvironmentCollections = true;
 
@@ -51,6 +52,26 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
     public IReadOnlyDictionary<string, string> MappedEnvironment => _mappedEnvironment;
 
     public IReadOnlyDictionary<string, SecretCollectionResolution> CollectionResolutions => _collectionCache;
+
+    internal bool MayBeProvidedByCollection(string logicalName) =>
+        _config.Secrets?.Collections?.Values.Any(collection => CollectionMaySupply(collection, logicalName)) == true;
+
+    internal (string Provider, string? ProviderRef, string Route) DescribeCollectionRoute(
+        RepoSecretCollectionConfig collection)
+    {
+        foreach (var route in BuildCollectionCandidates(collection))
+        {
+            if (IsCandidateApplicable(route.Runtime))
+            {
+                return (
+                    ResolveCollectionCandidateProviderType(route) ?? route.ProviderRef ?? "unknown",
+                    route.ProviderRef,
+                    route.Runtime ?? "default");
+            }
+        }
+
+        return ("unavailable", null, "unavailable");
+    }
 
     public void Dispose() => _resolutionGate.Dispose();
 
@@ -147,6 +168,11 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         if (items is null || items.Count == 0)
         {
             errors.AddRange(_mappingErrors);
+            if (errors.Count == 0)
+            {
+                MarkPublishedCollectionValues();
+            }
+
             return new SecretPreflightResult(
                 errors.Count == 0,
                 errors,
@@ -192,6 +218,11 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         }
 
         errors.AddRange(_mappingErrors);
+        if (errors.Count == 0)
+        {
+            MarkPublishedCollectionValues();
+        }
+
         return new SecretPreflightResult(
             errors.Count == 0,
             errors,
@@ -218,9 +249,9 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 throw new SecretResolutionException(existingMappingErrors);
             }
 
-            if (_allResolvedValues.TryGetValue(name, out var previouslyResolved))
+            if (_resolvedValues.TryGetValue(name, out var templateValue))
             {
-                return previouslyResolved;
+                return templateValue;
             }
 
             var mappingErrorCount = _mappingErrors.Count;
@@ -235,14 +266,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 return resolution.Value;
             }
 
-            throw new SecretResolutionException(
-            [
-                new RexoError(ErrorCodes.SecretResolutionFailed, $"Secret '{name}' requested by an execution consumer could not be resolved.")
-                {
-                    Source = $"secrets.items.{name}",
-                    SuggestedFix = "Check provider/auth configuration and ensure the secret reference is available.",
-                },
-            ]);
+            return null;
         }
 
         var errors = new List<RexoError>();
@@ -262,7 +286,24 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             throw new SecretResolutionException(errors);
         }
 
-        return _collectionValues.TryGetValue(name, out var collectionValue) ? collectionValue : null;
+        if (!_collectionValues.TryGetValue(name, out var collectionValue))
+        {
+            return null;
+        }
+
+        _publishedCollectionNames.Add(name);
+        return collectionValue;
+    }
+
+    private void MarkPublishedCollectionValues()
+    {
+        foreach (var name in _collectionValues.Keys)
+        {
+            if (_resolvedValues.ContainsKey(name) || _mappedEnvironment.ContainsKey(name))
+            {
+                _publishedCollectionNames.Add(name);
+            }
+        }
     }
 
     private async Task<T> WithResolutionGateAsync<T>(
@@ -314,22 +355,14 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         if (result.Success)
         {
             var mappedEnvironmentNames = GetMappedEnvironmentNames(item);
-            var exposeInTemplates = item.ExposeInTemplates ?? true;
-            if (result.Value is not null)
-            {
-                _allResolvedValues[name] = result.Value;
-            }
-            if (exposeInTemplates && result.Value is not null)
-            {
-                _resolvedValues[name] = result.Value;
-            }
-
+            var conflictingMappings = new List<string>();
             if (result.Value is not null)
             {
                 foreach (var mappedEnvironmentName in mappedEnvironmentNames)
                 {
                     if (_mappingOwners.TryGetValue(mappedEnvironmentName, out var owner) &&
-                        !owner.SecretName.Equals(name, StringComparison.OrdinalIgnoreCase))
+                        !owner.SecretName.Equals(name, StringComparison.OrdinalIgnoreCase) &&
+                        owner.Origin.StartsWith("collection ", StringComparison.Ordinal))
                     {
                         _mappingErrors.Add(new RexoError(ErrorCodes.SecretResolutionFailed,
                             $"Secret '{name}' and {owner.Origin} secret '{owner.SecretName}' both map to runtime environment variable '{mappedEnvironmentName}'.")
@@ -337,20 +370,32 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                             Source = $"secrets.items.{name}",
                             SuggestedFix = "Assign different runtime environment variable names or remove one mapping.",
                         });
-                        continue;
+                        conflictingMappings.Add(mappedEnvironmentName);
                     }
-
-                    _mappingOwners[mappedEnvironmentName] = (name, "individual");
-                    _mappedEnvironment[mappedEnvironmentName] = result.Value;
                 }
             }
 
-            _metadata[name] = new SecretResolutionMetadata(
-                result.Provider,
-                result.Source,
-                IsRequired(item),
-                result.Cached,
-                mappedEnvironmentNames);
+            if (conflictingMappings.Count == 0 && result.Value is not null)
+            {
+                _allResolvedValues[name] = result.Value;
+                if (item.ExposeInTemplates ?? true)
+                {
+                    _resolvedValues[name] = result.Value;
+                }
+
+                foreach (var mappedEnvironmentName in mappedEnvironmentNames)
+                {
+                    _mappingOwners[mappedEnvironmentName] = (name, "individual");
+                    _mappedEnvironment[mappedEnvironmentName] = result.Value;
+                }
+
+                _metadata[name] = new SecretResolutionMetadata(
+                    result.Provider,
+                    result.Source,
+                    IsRequired(item),
+                    result.Cached,
+                    mappedEnvironmentNames);
+            }
         }
 
         if (cachePolicy.Enabled)
@@ -396,7 +441,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         var environmentNames = _config.EnvironmentSpecificSecretCollectionNames
             ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var requiredDefault = _config.Secrets.Defaults?.Required ?? true;
-        var optionalFailures = new List<(string Name, SecretCollectionFailureKind Kind, string[] RequiredNames)>();
+        var optionalFailures = new List<(string Name, string[] RequiredNames, string Diagnostic)>();
         var eligible = collections
             .Where(pair => !environmentNames.Contains(pair.Key) || activateEnvironmentCollections)
             .OrderBy(pair => environmentNames.Contains(pair.Key) ? 0 : 1)
@@ -417,14 +462,17 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 continue;
             }
 
-            var result = await ResolveCollectionCandidateAsync(name, collection, cancellationToken);
+            var requiredMembers = requiredNameSet
+                .Where(secretName => GetSecretItem(secretName) is null && !_collectionValues.ContainsKey(secretName))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var result = await ResolveCollectionCandidateAsync(name, collection, requiredMembers, cancellationToken);
             if (!result.Success)
             {
                 var failureKind = NormalizeCollectionFailureKind(result.FailureKind);
                 if (IsNonRecoverableCollectionFailure(failureKind) || required)
                 {
                     errors.Add(new RexoError(ErrorCodes.SecretResolutionFailed,
-                        $"Secret collection '{name}' could not be resolved ({DescribeCollectionFailure(failureKind)}).")
+                        $"Secret collection '{name}' could not be resolved ({GetCollectionFailureDiagnostic(result, failureKind)}).")
                     {
                         Source = $"secrets.collections.{name}",
                         SuggestedFix = "Check the provider, authentication, selector and collection fallback configuration.",
@@ -435,20 +483,27 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                     var requiredNames = requiredNameSet
                         .Where(secretName => CollectionMaySupply(collection, secretName))
                         .ToArray();
-                    optionalFailures.Add((name, failureKind, requiredNames));
+                    optionalFailures.Add((
+                        name,
+                        requiredNames,
+                        GetCollectionFailureDiagnostic(result, failureKind)));
                 }
                 continue;
             }
 
             var environmentSpecific = environmentNames.Contains(name);
             var errorsBeforeCandidate = errors.Count;
+            var overriddenMemberCount = 0;
+            var importedMemberNames = new List<string>();
             foreach (var logicalName in result.Members!.Keys)
             {
                 if (GetSecretItem(logicalName) is not null)
                 {
+                    overriddenMemberCount++;
                     continue;
                 }
 
+                var overriddenByEnvironment = false;
                 if (_collectionValueOwners.TryGetValue(logicalName, out var existingOwner) &&
                     existingOwner.EnvironmentSpecific == environmentSpecific)
                 {
@@ -458,6 +513,36 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                         Source = $"secrets.collections.{name}",
                         SuggestedFix = "Rename or exclude one conflicting member.",
                     });
+                }
+                else if (environmentSpecific &&
+                    _collectionValueOwners.TryGetValue(logicalName, out existingOwner) &&
+                    !existingOwner.EnvironmentSpecific &&
+                    _publishedCollectionNames.Contains(logicalName))
+                {
+                    errors.Add(new RexoError(ErrorCodes.SecretResolutionFailed,
+                        $"Environment collection '{name}' cannot replace already-published repository member '{logicalName}'.")
+                    {
+                        Source = $"secrets.collections.{name}",
+                        SuggestedFix = "Declare the logical member in requiredSecrets so environment collection precedence is finalized before execution.",
+                    });
+                }
+                else if (environmentSpecific &&
+                    _collectionValueOwners.TryGetValue(logicalName, out existingOwner) &&
+                    !existingOwner.EnvironmentSpecific)
+                {
+                    overriddenMemberCount++;
+                }
+                else if (!environmentSpecific &&
+                    _collectionValueOwners.TryGetValue(logicalName, out existingOwner) &&
+                    existingOwner.EnvironmentSpecific)
+                {
+                    overriddenMemberCount++;
+                    overriddenByEnvironment = true;
+                }
+
+                if (!overriddenByEnvironment)
+                {
+                    importedMemberNames.Add(logicalName);
                 }
 
                 if (collection.MapToEnv == true)
@@ -486,10 +571,16 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
 
             if (errors.Count > errorsBeforeCandidate)
             {
-                _collectionCache[name] = CreateCollectionFailure(
+                _collectionCache[name] = new SecretCollectionResolution(
+                    false,
                     result.Provider,
                     result.Source,
-                    SecretCollectionFailureKind.UnsafeMapping);
+                    error: "Collection candidate was rejected during effective registry registration.",
+                    failureKind: SecretCollectionFailureKind.UnsafeMapping,
+                    safeDiagnostic: true,
+                    providerRef: result.ProviderRef,
+                    route: result.Route,
+                    selectedMemberCount: result.SelectedMemberCount);
                 continue;
             }
 
@@ -507,6 +598,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                         continue;
                     }
 
+                    RecordCollectionMemberOverride(existingOwner.CollectionName, logicalName);
                     _mappedEnvironment.TryRemove(logicalName, out _);
                     _mappingOwners.TryRemove(logicalName, out _);
                     _resolvedValues.TryRemove(logicalName, out _);
@@ -531,15 +623,28 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                     name);
             }
             _registeredCollections.Add(name);
+            _collectionCache[name] = new SecretCollectionResolution(
+                true,
+                result.Provider,
+                result.Source,
+                result.Members,
+                failureKind: result.FailureKind,
+                safeDiagnostic: result.SafeDiagnostic,
+                providerRef: result.ProviderRef,
+                route: result.Route,
+                selectedMemberCount: result.SelectedMemberCount,
+                importedMemberCount: importedMemberNames.Count,
+                overriddenMemberCount: overriddenMemberCount,
+                memberNames: importedMemberNames);
         }
 
-        foreach (var (name, failureKind, requiredNames) in optionalFailures)
+        foreach (var (name, requiredNames, diagnostic) in optionalFailures)
         {
             if (requiredNames.Any(requiredName =>
                 GetSecretItem(requiredName) is null && !_collectionValues.ContainsKey(requiredName)))
             {
                 errors.Add(new RexoError(ErrorCodes.SecretResolutionFailed,
-                    $"Optional secret collection '{name}' could not provide a required member ({DescribeCollectionFailure(failureKind)}).")
+                    $"Optional secret collection '{name}' could not provide a required member ({diagnostic}).")
                 {
                     Source = $"secrets.collections.{name}",
                     SuggestedFix = "Check the provider, authentication, selector and collection fallback configuration.",
@@ -548,9 +653,41 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         }
     }
 
+    private void RecordCollectionMemberOverride(string collectionName, string logicalName)
+    {
+        if (!_collectionCache.TryGetValue(collectionName, out var previous) ||
+            previous.MemberNames is not { Count: > 0 } previousNames)
+        {
+            return;
+        }
+
+        var effectiveNames = previousNames
+            .Where(name => !name.Equals(logicalName, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        _collectionCache[collectionName] = new SecretCollectionResolution(
+            previous.Success,
+            previous.Provider,
+            previous.Source,
+            previous.Members,
+            previous.Error,
+            previous.Prefix,
+            previous.StripPrefix,
+            previous.Include,
+            previous.Exclude,
+            previous.FailureKind,
+            previous.SafeDiagnostic,
+            previous.ProviderRef,
+            previous.Route,
+            previous.SelectedMemberCount,
+            effectiveNames.Length,
+            previous.OverriddenMemberCount + 1,
+            effectiveNames);
+    }
+
     private async Task<SecretCollectionResolution> ResolveCollectionCandidateAsync(
         string collectionName,
         RepoSecretCollectionConfig collection,
+        IReadOnlySet<string> requiredMembers,
         CancellationToken cancellationToken)
     {
         if (_collectionCache.TryGetValue(collectionName, out var cached))
@@ -575,7 +712,9 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             {
                 var invalidReference = new SecretCollectionResolution(false, route.ProviderRef ?? "unknown", "none",
                     error: $"Secret provider reference '{route.ProviderRef}' could not be resolved.",
-                    failureKind: SecretCollectionFailureKind.InvalidConfiguration);
+                    failureKind: SecretCollectionFailureKind.InvalidConfiguration,
+                    providerRef: route.ProviderRef,
+                    route: route.Runtime ?? "default");
                 _collectionCache[collectionName] = invalidReference;
                 return invalidReference;
             }
@@ -588,7 +727,9 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             {
                 var invalidConfiguration = new SecretCollectionResolution(false, providerType, "none",
                     error: $"Invalid collection configuration: secrets.collections.{collectionName}.stripPrefix requires a prefix.",
-                    failureKind: SecretCollectionFailureKind.InvalidConfiguration);
+                    failureKind: SecretCollectionFailureKind.InvalidConfiguration,
+                    providerRef: route.ProviderRef,
+                    route: route.Runtime ?? "default");
                 _collectionCache[collectionName] = invalidConfiguration;
                 return invalidConfiguration;
             }
@@ -602,22 +743,25 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             {
                 var invalidConfiguration = new SecretCollectionResolution(false, providerType, "none",
                     error: $"Invalid collection configuration: secrets.collections.{collectionName} has no included members in its effective selection.",
-                    failureKind: SecretCollectionFailureKind.InvalidConfiguration);
+                    failureKind: SecretCollectionFailureKind.InvalidConfiguration,
+                    providerRef: route.ProviderRef,
+                    route: route.Runtime ?? "default");
                 _collectionCache[collectionName] = invalidConfiguration;
                 return invalidConfiguration;
             }
 
-            if (IsEnvironmentBackedCollectionProvider(providerType))
+            if (IsEnvironmentBackedCollectionProvider(providerType) &&
+                string.IsNullOrWhiteSpace(effectivePrefix) &&
+                effectiveInclude is not { Count: > 0 })
             {
-                if (string.IsNullOrWhiteSpace(effectivePrefix) &&
-                    effectiveInclude is not { Count: > 0 })
-                {
-                    var invalidConfiguration = new SecretCollectionResolution(false, providerType, "none",
-                        error: $"Environment-backed collection '{collectionName}' requires a prefix or include list.",
-                        failureKind: SecretCollectionFailureKind.InvalidConfiguration);
-                    _collectionCache[collectionName] = invalidConfiguration;
-                    return invalidConfiguration;
-                }
+                var invalidConfiguration = new SecretCollectionResolution(false, providerType, "none",
+                    error: $"Environment-backed collection '{collectionName}' requires a prefix or include list.",
+                    failureKind: SecretCollectionFailureKind.InvalidConfiguration,
+                    safeDiagnostic: true,
+                    providerRef: route.ProviderRef,
+                    route: route.Runtime ?? "default");
+                _collectionCache[collectionName] = invalidConfiguration;
+                return invalidConfiguration;
             }
 
             if (!_providers.TryResolve(providerType, out var provider) ||
@@ -625,14 +769,17 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             {
                 var unsupported = new SecretCollectionResolution(false, providerType, "none",
                     error: $"Secret provider '{providerType}' does not support collections.",
-                    failureKind: SecretCollectionFailureKind.UnsupportedCapability);
+                    failureKind: SecretCollectionFailureKind.UnsupportedCapability,
+                    providerRef: route.ProviderRef,
+                    route: route.Runtime ?? "default");
                 _collectionCache[collectionName] = unsupported;
                 return unsupported;
             }
 
             RepoSecretProviderConfig? providerConfig = null;
+            var configuredProviders = _config.Secrets?.Providers;
             if (!string.IsNullOrWhiteSpace(route.ProviderRef) &&
-                _config.Secrets?.Providers is { Count: > 0 } providerDefinitions &&
+                configuredProviders is { Count: > 0 } providerDefinitions &&
                 providerDefinitions.TryGetValue(route.ProviderRef, out var namedProvider))
             {
                 providerConfig = namedProvider;
@@ -660,17 +807,35 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             {
                 throw;
             }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                candidate = new SecretCollectionResolution(
+                    false,
+                    providerType,
+                    "none",
+                    error: "Collection provider operation failed.",
+                    failureKind: SecretCollectionFailureKind.ProviderUnavailable,
+                    safeDiagnostic: true,
+                    providerRef: route.ProviderRef,
+                    route: route.Runtime ?? "default");
+            }
 
             if (candidate.Success)
             {
-                var processed = await ProcessCollectionCandidateAsync(collectionName, collection, route, candidate, cancellationToken);
+                var processed = await ProcessCollectionCandidateAsync(
+                    collectionName,
+                    collection,
+                    route,
+                    candidate,
+                    requiredMembers,
+                    cancellationToken);
                 if (processed.Success)
                 {
                     _collectionCache[collectionName] = processed;
                     return processed;
                 }
 
-                var failure = SanitizeCollectionFailure(processed);
+                var failure = SanitizeCollectionFailure(processed, route, allowSafeDiagnostic: true);
                 firstFailure ??= failure;
                 if (IsNonRecoverableCollectionFailure(failure.FailureKind))
                 {
@@ -680,7 +845,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             }
             else
             {
-                var failure = SanitizeCollectionFailure(candidate);
+                var failure = SanitizeCollectionFailure(candidate, route, allowSafeDiagnostic: false);
                 if (IsNonRecoverableCollectionFailure(failure.FailureKind))
                 {
                     _collectionCache[collectionName] = failure;
@@ -733,7 +898,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 {
                     Provider = defaultRoute.Provider,
                     ProviderRef = defaultRoute.ProviderRef,
-                    Selector = collection.Selector ?? defaultRoute.Selector,
+                    Selector = collection.Selector,
                     Runtime = defaultRoute.Runtime,
                 }));
             }
@@ -750,7 +915,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         return candidates;
     }
 
-    private List<RexoError> ValidateCollectionConfigurations()
+    internal List<RexoError> ValidateCollectionConfigurations()
     {
         var errors = new List<RexoError>();
         if (_config.Secrets?.Collections is not { Count: > 0 } collections)
@@ -767,6 +932,17 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             {
                 errors.Add(CollectionConfigurationError(name, "collection names must not be empty."));
             }
+            else if (name.Any(char.IsControl))
+            {
+                errors.Add(CollectionConfigurationError(name, "collection names must not contain control characters."));
+            }
+
+            if (collection.Provider is not null && string.IsNullOrWhiteSpace(collection.Provider) ||
+                collection.ProviderRef is not null && string.IsNullOrWhiteSpace(collection.ProviderRef))
+            {
+                errors.Add(CollectionConfigurationError(name,
+                    "provider and providerRef must not be empty or whitespace."));
+            }
 
             if (hasInlineProvider && hasProviderRef ||
                 hasProviderChain && (hasInlineProvider || hasProviderRef))
@@ -782,6 +958,19 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
 
             foreach (var route in BuildCollectionCandidates(collection))
             {
+                if (route.Provider is not null && string.IsNullOrWhiteSpace(route.Provider) ||
+                    route.ProviderRef is not null && string.IsNullOrWhiteSpace(route.ProviderRef))
+                {
+                    errors.Add(CollectionConfigurationError(name,
+                        "route provider and providerRef must not be empty or whitespace."));
+                }
+
+                if (!IsSupportedSecretRuntime(route.Runtime))
+                {
+                    errors.Add(CollectionConfigurationError(name,
+                        $"runtime '{route.Runtime}' is not supported for secret provider routes."));
+                }
+
                 if (!string.IsNullOrWhiteSpace(route.Provider) &&
                     !string.IsNullOrWhiteSpace(route.ProviderRef))
                 {
@@ -808,12 +997,34 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                     errors.Add(CollectionConfigurationError(name, "stripPrefix requires a prefix."));
                 }
 
-                if (include?.Any(string.IsNullOrWhiteSpace) == true ||
-                    exclude?.Any(string.IsNullOrWhiteSpace) == true)
+                if (prefix is not null &&
+                    (string.IsNullOrWhiteSpace(prefix) || prefix.Any(char.IsControl)))
                 {
-                    errors.Add(CollectionConfigurationError(name, "include and exclude entries must be non-empty names."));
+                    errors.Add(CollectionConfigurationError(name,
+                        "prefix must not be empty, whitespace, or contain control characters."));
                 }
-                else if (include is { Count: > 0 } &&
+
+                if (include is { Count: 0 } || exclude is { Count: 0 })
+                {
+                    errors.Add(CollectionConfigurationError(name,
+                        "include and exclude lists must be omitted or contain at least one member."));
+                }
+
+                if (include?.Any(entry => string.IsNullOrWhiteSpace(entry) || entry.Any(char.IsControl)) == true ||
+                    exclude?.Any(entry => string.IsNullOrWhiteSpace(entry) || entry.Any(char.IsControl)) == true)
+                {
+                    errors.Add(CollectionConfigurationError(name,
+                        "include and exclude entries must be non-empty names without control characters."));
+                }
+
+                if (include is { Count: > 1 } && include.Distinct(sourceComparer).Count() != include.Count ||
+                    exclude is { Count: > 1 } && exclude.Distinct(sourceComparer).Count() != exclude.Count)
+                {
+                    errors.Add(CollectionConfigurationError(name,
+                        "include and exclude lists must not contain duplicate members."));
+                }
+
+                if (include is { Count: > 0 } &&
                     !include.Any(member =>
                         (string.IsNullOrEmpty(prefix) || member.StartsWith(prefix, sourceComparison)) &&
                         exclude?.Contains(member, sourceComparer) != true))
@@ -827,6 +1038,38 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 {
                     errors.Add(CollectionConfigurationError(name,
                         "environment-backed collections require a prefix or include list."));
+                }
+
+                if (include is { Count: > 0 })
+                {
+                    var transformedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var sourceName in include)
+                    {
+                        if ((string.IsNullOrEmpty(prefix) || sourceName.StartsWith(prefix, sourceComparison)) &&
+                            exclude?.Contains(sourceName, sourceComparer) != true)
+                        {
+                            var logicalName = stripPrefix ? sourceName[prefix!.Length..] : sourceName;
+                            if (!TryNormalizeCollectionName(
+                                    logicalName,
+                                    collection.ExposeInTemplates == true,
+                                    collection.MapToEnv == true,
+                                    out var safeName))
+                            {
+                                errors.Add(CollectionConfigurationError(name,
+                                    $"included member '{sourceName}' transforms to an invalid logical name."));
+                            }
+                            else if (!transformedNames.Add(safeName))
+                            {
+                                errors.Add(CollectionConfigurationError(name,
+                                $"included members transform to duplicate logical name '{safeName}'."));
+                            }
+                            else if (collection.MapToEnv == true && IsReservedCollectionMapping(safeName))
+                            {
+                                errors.Add(CollectionConfigurationError(name,
+                                    $"included member '{safeName}' maps to a reserved runtime variable."));
+                            }
+                        }
+                    }
                 }
 
                 if (!_providers.TryResolve(providerType, out var provider) ||
@@ -895,6 +1138,17 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         return errors;
     }
 
+    private static bool IsSupportedSecretRuntime(string? runtime) =>
+        runtime is null ||
+        runtime.Equals("any", StringComparison.OrdinalIgnoreCase) ||
+        runtime.Equals("local", StringComparison.OrdinalIgnoreCase) ||
+        runtime.Equals("ci", StringComparison.OrdinalIgnoreCase) ||
+        runtime.Equals("unknown", StringComparison.OrdinalIgnoreCase) ||
+        runtime.Equals("github-actions", StringComparison.OrdinalIgnoreCase) ||
+        runtime.Equals("azure-devops", StringComparison.OrdinalIgnoreCase) ||
+        runtime.Equals("gitlab-ci", StringComparison.OrdinalIgnoreCase) ||
+        runtime.Equals("bitbucket-pipelines", StringComparison.OrdinalIgnoreCase);
+
     private static RexoError CollectionConfigurationError(string name, string message) =>
         new(ErrorCodes.ConfigSchemaInvalid, $"Invalid secret collection configuration '{name}': {message}")
         {
@@ -907,6 +1161,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         RepoSecretCollectionConfig collection,
         RepoSecretCollectionRouteConfig route,
         SecretCollectionResolution candidate,
+        IReadOnlySet<string> requiredMembers,
         CancellationToken cancellationToken)
     {
         var prefix = route.Prefix ?? collection.Prefix;
@@ -919,45 +1174,50 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         {
             return new(false, candidate.Provider, candidate.Source,
                 error: $"Collection '{collectionName}' returned a malformed response.",
-                failureKind: SecretCollectionFailureKind.MalformedResponse);
+                failureKind: SecretCollectionFailureKind.MalformedResponse,
+                safeDiagnostic: true);
         }
 
         if (candidateMembers.Count == 0)
         {
             return new(false, candidate.Provider, candidate.Source,
                 error: $"Collection '{collectionName}' returned no members.",
-                failureKind: SecretCollectionFailureKind.MissingSource);
+                failureKind: SecretCollectionFailureKind.MissingSource,
+                safeDiagnostic: true);
         }
 
         if (stripPrefix && string.IsNullOrWhiteSpace(prefix))
         {
             return new(false, candidate.Provider, candidate.Source,
                 error: $"Invalid collection configuration: secrets.collections.{collectionName}.stripPrefix requires a prefix.",
-                failureKind: SecretCollectionFailureKind.InvalidConfiguration);
+                failureKind: SecretCollectionFailureKind.InvalidConfiguration,
+                safeDiagnostic: true);
         }
 
-        if (includes is { Count: > 0 } && prefix is { Length: > 0 } &&
+        if (required &&
+            includes is { Count: > 0 } &&
+            prefix is { Length: > 0 } &&
             !includes.Any(name =>
                 name.StartsWith(prefix, GetCollectionSourceComparison(candidate.Provider)) &&
                 excludes?.Contains(name, GetCollectionSourceComparer(candidate.Provider)) != true))
         {
-            if (required)
-            {
-                return new(false, candidate.Provider, candidate.Source,
-                    error: $"Invalid collection configuration: secrets.collections.{collectionName} has no included members matching its prefix.",
-                    failureKind: SecretCollectionFailureKind.InvalidConfiguration);
-            }
+            return new(false, candidate.Provider, candidate.Source,
+                error: $"Invalid collection configuration: secrets.collections.{collectionName} has no included members matching its prefix.",
+                failureKind: SecretCollectionFailureKind.InvalidConfiguration,
+                safeDiagnostic: true);
         }
 
         var sourceComparer = GetCollectionSourceComparer(candidate.Provider);
         var sourceComparison = GetCollectionSourceComparison(candidate.Provider);
         var logicalMembers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var selectedMemberCount = 0;
         foreach (var (sourceName, sourceValue) in candidateMembers)
         {
             if (!PassesCollectionFilters(sourceName, prefix, includes, excludes, sourceComparer, sourceComparison))
             {
                 continue;
             }
+            selectedMemberCount++;
 
             var logicalName = stripPrefix ? sourceName[prefix!.Length..] : sourceName;
             if (!TryNormalizeCollectionName(
@@ -968,14 +1228,16 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             {
                 return new(false, candidate.Provider, candidate.Source,
                     error: $"Invalid collection configuration: collection '{collectionName}' produced a member name that is not valid for its enabled consumers.",
-                    failureKind: SecretCollectionFailureKind.UnsafeMapping);
+                    failureKind: SecretCollectionFailureKind.UnsafeMapping,
+                    safeDiagnostic: true);
             }
 
             if (string.IsNullOrWhiteSpace(sourceValue))
             {
                 return new(false, candidate.Provider, candidate.Source,
-                    error: $"Collection '{collectionName}' returned an empty member '{sourceName}'.",
-                    failureKind: SecretCollectionFailureKind.InvalidMemberValue);
+                    error: $"Collection '{collectionName}' returned an empty member '{safeName}'.",
+                    failureKind: SecretCollectionFailureKind.InvalidMemberValue,
+                    safeDiagnostic: true);
             }
 
             var value = sourceValue;
@@ -990,19 +1252,35 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                     Selector = value,
                     Required = true,
                 };
-                var resolution = await ResolveFromProviderAsync(
-                    safeName,
-                    item,
-                    "1password",
-                    SecretCachePolicy.Disabled,
-                    cancellationToken,
-                    providerRefOverride: providerRef,
-                    selectorOverride: value);
+                SecretResolution resolution;
+                try
+                {
+                    resolution = await ResolveFromProviderAsync(
+                        safeName,
+                        item,
+                        "1password",
+                        SecretCachePolicy.Disabled,
+                        cancellationToken,
+                        providerRefOverride: providerRef,
+                        selectorOverride: value);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    return new(false, candidate.Provider, candidate.Source,
+                        error: $"Collection '{collectionName}' could not resolve an implicit 1Password reference.",
+                        failureKind: SecretCollectionFailureKind.ProviderUnavailable,
+                        safeDiagnostic: true);
+                }
                 if (!resolution.Success)
                 {
                     return new(false, candidate.Provider, candidate.Source,
-                        error: $"Collection '{collectionName}' could not resolve an implicit 1Password reference for '{sourceName}'.",
-                        failureKind: SecretCollectionFailureKind.ProviderUnavailable);
+                        error: $"Collection '{collectionName}' could not resolve an implicit 1Password reference for '{safeName}'.",
+                        failureKind: SecretCollectionFailureKind.ProviderUnavailable,
+                        safeDiagnostic: true);
                 }
                 value = resolution.Value!;
             }
@@ -1011,7 +1289,8 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             {
                 return new(false, candidate.Provider, candidate.Source,
                     error: $"Collection '{collectionName}' has duplicate logical member '{safeName}'.",
-                    failureKind: SecretCollectionFailureKind.UnsafeMapping);
+                    failureKind: SecretCollectionFailureKind.UnsafeMapping,
+                    safeDiagnostic: true);
             }
         }
 
@@ -1026,17 +1305,47 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         {
             return new(false, candidate.Provider, candidate.Source,
                 error: $"Collection '{collectionName}' is missing required member(s): {string.Join(", ", missing)}.",
-                failureKind: SecretCollectionFailureKind.MissingMembers);
+                failureKind: SecretCollectionFailureKind.MissingMembers,
+                safeDiagnostic: true);
+        }
+
+        var missingCommandMembers = requiredMembers
+            .Where(name => CollectionMaySupply(
+                prefix,
+                stripPrefix,
+                includes,
+                excludes,
+                name,
+                sourceComparer,
+                sourceComparison))
+            .Where(name => !logicalMembers.ContainsKey(name))
+            .ToArray();
+        if (missingCommandMembers.Length > 0)
+        {
+            return new(false, candidate.Provider, candidate.Source,
+                error: $"Collection '{collectionName}' is missing command-required member(s): {string.Join(", ", missingCommandMembers)}.",
+                failureKind: SecretCollectionFailureKind.MissingMembers,
+                safeDiagnostic: true);
         }
 
         if (logicalMembers.Count == 0)
         {
             return new(false, candidate.Provider, candidate.Source,
                 error: $"Collection '{collectionName}' resolved no usable members.",
-                failureKind: SecretCollectionFailureKind.MissingMembers);
+                failureKind: SecretCollectionFailureKind.MissingMembers,
+                safeDiagnostic: true);
         }
 
-        return new SecretCollectionResolution(true, candidate.Provider, candidate.Source, logicalMembers);
+        return new SecretCollectionResolution(
+            true,
+            candidate.Provider,
+            candidate.Source,
+            logicalMembers,
+            providerRef: route.ProviderRef,
+            route: route.Runtime ?? "default",
+            selectedMemberCount: selectedMemberCount,
+            importedMemberCount: logicalMembers.Count,
+            memberNames: logicalMembers.Keys.ToArray());
     }
 
     private static bool IsEnvironmentBackedCollectionProvider(string providerType) =>
@@ -1067,11 +1376,31 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             ? SecretCollectionFailureKind.ProviderUnavailable
             : failureKind;
 
-    private static SecretCollectionResolution SanitizeCollectionFailure(SecretCollectionResolution failure)
+    private static SecretCollectionResolution SanitizeCollectionFailure(
+        SecretCollectionResolution failure,
+        RepoSecretCollectionRouteConfig route,
+        bool allowSafeDiagnostic)
     {
         var failureKind = NormalizeCollectionFailureKind(failure.FailureKind);
-        return CreateCollectionFailure(failure.Provider, failure.Source, failureKind);
+        return new SecretCollectionResolution(
+            false,
+            failure.Provider,
+            failure.Source,
+            error: allowSafeDiagnostic && failure.SafeDiagnostic && !string.IsNullOrWhiteSpace(failure.Error)
+                ? failure.Error
+                : DescribeCollectionFailure(failureKind),
+            failureKind: failureKind,
+            safeDiagnostic: failure.SafeDiagnostic,
+            providerRef: route.ProviderRef,
+            route: route.Runtime ?? "default");
     }
+
+    private static string GetCollectionFailureDiagnostic(
+        SecretCollectionResolution failure,
+        SecretCollectionFailureKind failureKind) =>
+        failure.SafeDiagnostic && !string.IsNullOrWhiteSpace(failure.Error)
+            ? failure.Error
+            : DescribeCollectionFailure(failureKind);
 
     private static SecretCollectionResolution CreateCollectionFailure(
         string provider,

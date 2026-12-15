@@ -146,6 +146,8 @@ commands:
 
 Environment collections are only activated for commands with `usesEnvironment: true`. Environment-independent commands do not retrieve deployment credentials. A same-name environment collection replaces the repository collection instead of merging provider routes or selectors. Explicit `secrets.items` entries remain the highest-precedence override.
 
+Collection prefix/include filters control only which values Rexo imports; they do not sanitize the process environment or prevent child processes from inheriting unrelated ambient variables. Treat provider permissions as the authorization boundary, and use non-environment-backed providers when source credentials must not be inherited by child processes.
+
 ## Use the same config in GitHub Actions and Azure Pipelines
 
 The repository config below selects staging for `feature/**` branches and production for

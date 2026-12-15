@@ -375,6 +375,11 @@ public sealed class ConfigCommandLoader
                         !secret.Contains("{{", StringComparison.Ordinal))
                     .ToArray()
                 : [];
+            var hostPasswordCollectionSecrets = hostPasswordSecrets
+                .Where(name => secretConfig.Secrets?.Items is not { } configuredItems ||
+                    !configuredItems.Keys.Contains(name, StringComparer.OrdinalIgnoreCase))
+                .Where(secretResolver.MayBeProvidedByCollection)
+                .ToArray();
             var environmentSecretsToPreflight = commandConfig.UsesEnvironment == true &&
                 secretConfig.Secrets?.Items is { } secretItems
                     ? deferredEnvironmentSecretNames
@@ -385,7 +390,7 @@ public sealed class ConfigCommandLoader
             var requiredSecrets = (normalizedCommandConfig.RequiredSecrets ?? [])
                 .Concat(baseRequiredSecretNames)
                 .Concat(mountedSecrets)
-                .Concat(hostPasswordSecrets)
+                .Concat(hostPasswordCollectionSecrets)
                 .Concat(environmentSecretsToPreflight)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();

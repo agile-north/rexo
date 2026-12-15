@@ -855,6 +855,45 @@ public sealed class BuiltinCommandRegistrationTests
     }
 
     [Fact]
+    public async Task SecretsDoctorDoesNotResolveConfiguredCollections()
+    {
+        var envName = $"REXO_DOCTOR_SECRET_{Guid.NewGuid():N}";
+        var original = Environment.GetEnvironmentVariable(envName);
+        Environment.SetEnvironmentVariable(envName, "must-not-be-read");
+        try
+        {
+            var config = new RepoConfig(
+                Name: "test",
+                Commands: new Dictionary<string, RepoCommandConfig>(),
+                Aliases: new Dictionary<string, string>())
+            {
+                SchemaVersion = "1.0",
+                Secrets = new RepoSecretsConfig
+                {
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["application"] = new() { Provider = "env", Prefix = "REXO_DOCTOR_", Required = true },
+                    },
+                },
+            };
+
+            var registry = BuiltinCommandRegistration.CreateDefault(config);
+            var executor = new DefaultCommandExecutor(registry);
+
+            var result = await executor.ExecuteAsync("secrets doctor", EmptyInvocation(), CancellationToken.None);
+
+            Assert.True(result.Success);
+            Assert.Contains("configured-not-checked", result.Message ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain("must-not-be-read", result.Message ?? string.Empty, StringComparison.Ordinal);
+            Assert.Contains("selected=0", result.Message ?? string.Empty, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envName, original);
+        }
+    }
+
+    [Fact]
     public async Task SecretsDoctorFailsWhenRequiredSecretMissing()
     {
         var envName = $"REXO_MISSING_SECRET_{Guid.NewGuid():N}";
@@ -902,7 +941,7 @@ public sealed class BuiltinCommandRegistrationTests
     }
 
     [Fact]
-    public async Task SecretsDoctorShowsMappedSecretMetadataWhenResolved()
+    public async Task SecretsPreflightShowsMappedSecretMetadataWhenResolved()
     {
         var envName = $"REXO_PRESENT_SECRET_{Guid.NewGuid():N}";
         var config = new RepoConfig(
@@ -935,7 +974,7 @@ public sealed class BuiltinCommandRegistrationTests
             var registry = BuiltinCommandRegistration.CreateDefault(config);
             var executor = new DefaultCommandExecutor(registry);
 
-            var result = await executor.ExecuteAsync("secrets doctor", EmptyInvocation(), CancellationToken.None);
+            var result = await executor.ExecuteAsync("secrets preflight", EmptyInvocation(), CancellationToken.None);
 
             Assert.True(result.Success);
             Assert.Contains("resolved", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
@@ -949,7 +988,7 @@ public sealed class BuiltinCommandRegistrationTests
     }
 
     [Fact]
-    public async Task SecretsDoctorShowsMultipleMappedSecretMetadataWhenResolved()
+    public async Task SecretsPreflightShowsMultipleMappedSecretMetadataWhenResolved()
     {
         var envName = $"REXO_PRESENT_SECRET_{Guid.NewGuid():N}";
         var config = new RepoConfig(
@@ -983,7 +1022,7 @@ public sealed class BuiltinCommandRegistrationTests
             var registry = BuiltinCommandRegistration.CreateDefault(config);
             var executor = new DefaultCommandExecutor(registry);
 
-            var result = await executor.ExecuteAsync("secrets doctor", EmptyInvocation(), CancellationToken.None);
+            var result = await executor.ExecuteAsync("secrets preflight", EmptyInvocation(), CancellationToken.None);
 
             Assert.True(result.Success);
             Assert.Contains("resolved", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);

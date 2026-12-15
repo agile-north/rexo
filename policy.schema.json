@@ -913,7 +913,8 @@
         },
         "runtime": {
           "type": "string",
-          "description": "Runtime filter for the candidate. Use local, ci, or a CI provider name such as github-actions."
+          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines"],
+          "description": "Runtime filter for the candidate."
         }
       }
     },
@@ -930,11 +931,14 @@
         "providerRef": { "type": "string" },
         "provider": { "type": "string" },
         "selector": { "type": "string" },
-        "runtime": { "type": "string" },
+        "runtime": {
+          "type": "string",
+          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines"]
+        },
         "prefix": { "type": "string", "minLength": 1 },
         "stripPrefix": { "type": "boolean" },
-        "include": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "exclude": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "include": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "exclude": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
         "settings": { "type": "object", "additionalProperties": true }
       }
     },
@@ -1033,8 +1037,8 @@
         "selector": { "type": "string", "minLength": 1 },
         "prefix": { "type": "string", "minLength": 1 },
         "stripPrefix": { "type": "boolean", "default": false },
-        "include": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "exclude": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "include": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "exclude": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
         "required": { "type": "boolean", "default": true },
         "mapToEnv": { "type": "boolean", "default": false },
         "exposeInTemplates": { "type": "boolean", "default": false },

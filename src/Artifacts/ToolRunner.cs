@@ -198,7 +198,7 @@ public static class ToolRunner
         var stdout = stdoutBuffer.ToString();
         var stderr = stderrBuffer.ToString();
 
-        return (process.ExitCode, Mask(stdout + stderr, valuesToMask));
+        return (process.ExitCode, stdout + stderr);
     }
 
     private static async Task ReadStreamAsync(

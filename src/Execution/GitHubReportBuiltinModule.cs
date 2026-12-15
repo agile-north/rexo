@@ -332,7 +332,8 @@ internal sealed class GitHubReportBuiltinModule : IConfigBuiltinModule
         var customTokens = ReportKinds.Select(coverage =>
                 new GitHubReportOptions(context, coverage).Read("tokenEnvironment"))
             .Where(name => name.Length > 0).Select(context.GetEnvironmentValue).OfType<string>();
-        return SecretMasker.Mask(value, SecretMasker.CollectSecretValues(context.ResolvedSecrets.Values
+        return SecretMasker.Mask(value, SecretMasker.CollectSecretValues(context.SecretMaskingValues.Values
+            .Concat(context.ResolvedSecrets.Values)
             .Concat(context.MappedSecretEnvironment.Values)
             .Concat(context.FileEnvironment.Where(pair => pair.Key.Contains("TOKEN", StringComparison.OrdinalIgnoreCase)).Select(pair => pair.Value))
             .Concat(TokenVariables.Select(context.GetEnvironmentValue).OfType<string>()).Concat(customTokens)));

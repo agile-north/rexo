@@ -921,6 +921,11 @@
       "type": "object",
       "additionalProperties": false,
       "markdownDescription": "One runtime-aware provider candidate for a secret collection.",
+      "anyOf": [
+        { "required": ["provider"] },
+        { "required": ["providerRef"] }
+      ],
+      "not": { "required": ["provider", "providerRef"] },
       "properties": {
         "providerRef": { "type": "string" },
         "provider": { "type": "string" },
@@ -1001,11 +1006,28 @@
     "secretCollectionConfig": {
       "type": "object",
       "additionalProperties": false,
+      "allOf": [
+        { "not": { "required": ["provider", "providerRef"] } },
+        {
+          "not": {
+            "allOf": [
+              {
+                "anyOf": [
+                  { "required": ["provider"] },
+                  { "required": ["providerRef"] }
+                ]
+              },
+              { "required": ["providerChain"] }
+            ]
+          }
+        }
+      ],
       "properties": {
         "providerRef": { "type": "string" },
         "provider": { "type": "string" },
         "providerChain": {
           "type": "array",
+          "minItems": 1,
           "items": { "$ref": "#/$defs/secretCollectionRouteConfig" }
         },
         "selector": { "type": "string", "minLength": 1 },

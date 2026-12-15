@@ -6,6 +6,19 @@ using Rexo.Core.Models;
 
 internal sealed class ExecSecretProvider : ISecretProvider, ISecretCollectionProvider
 {
+    private readonly Func<string, IReadOnlyList<string>, IReadOnlyDictionary<string, string>?, CancellationToken, Task<PrivateSecretProcess.Result>> _runProcess;
+
+    public ExecSecretProvider()
+        : this(PrivateSecretProcess.RunAsync)
+    {
+    }
+
+    internal ExecSecretProvider(
+        Func<string, IReadOnlyList<string>, IReadOnlyDictionary<string, string>?, CancellationToken, Task<PrivateSecretProcess.Result>> runProcess)
+    {
+        _runProcess = runProcess;
+    }
+
     public string Type => "exec";
 
     public async Task<SecretCollectionResolution> ResolveCollectionAsync(
@@ -20,22 +33,51 @@ internal sealed class ExecSecretProvider : ISecretProvider, ISecretCollectionPro
         }
 
         settings.TryGetValue("args", out var rawArgs);
-        if (string.IsNullOrWhiteSpace(rawArgs))
+        settings.TryGetValue("arguments", out var argumentsAlias);
+        if (!string.IsNullOrWhiteSpace(rawArgs) &&
+            !string.IsNullOrWhiteSpace(argumentsAlias) &&
+            !string.Equals(rawArgs, argumentsAlias, StringComparison.Ordinal))
         {
-            settings.TryGetValue("arguments", out rawArgs);
+            return new(false, Type, Type, error: "Exec collection args and arguments settings conflict.",
+                failureKind: SecretCollectionFailureKind.InvalidConfiguration);
         }
 
-        var parsedArgs = SecretProcessRunner.ParseArguments(rawArgs);
+        if (string.IsNullOrWhiteSpace(rawArgs))
+        {
+            rawArgs = argumentsAlias;
+        }
+
+        if (!TryParseCollectionArguments(rawArgs, out var parsedArgs))
+        {
+            return new(false, Type, Type, error: "Exec collection arguments are malformed.",
+                failureKind: SecretCollectionFailureKind.InvalidConfiguration);
+        }
+
         var selectorReferenced = parsedArgs.Any(arg => arg.Contains("{selector}", StringComparison.Ordinal));
         var args = SecretProcessRunner.MaterializeArguments(parsedArgs, request.Selector, request.Name, out _).ToList();
-        var appendSelector = !settings.TryGetValue("appendSelector", out var appendSelectorRaw)
-            || !string.Equals(appendSelectorRaw, "false", StringComparison.OrdinalIgnoreCase);
+        var appendSelector = true;
+        if (settings.TryGetValue("appendSelector", out var appendSelectorRaw) &&
+            !bool.TryParse(appendSelectorRaw, out appendSelector))
+        {
+            return new(false, Type, Type, error: "Exec collection appendSelector must be a boolean.",
+                failureKind: SecretCollectionFailureKind.InvalidConfiguration);
+        }
+
+        settings.TryGetValue("valuePath", out var valuePath);
+        if (valuePath is not null &&
+            (string.IsNullOrWhiteSpace(valuePath) ||
+             valuePath.Split('.').Any(string.IsNullOrWhiteSpace)))
+        {
+            return new(false, Type, Type, error: "Exec collection valuePath contains an empty path segment.",
+                failureKind: SecretCollectionFailureKind.InvalidConfiguration);
+        }
+
         if (appendSelector && !selectorReferenced && !string.IsNullOrWhiteSpace(request.Selector))
         {
             args.Add(request.Selector);
         }
 
-        var processResult = await PrivateSecretProcess.RunAsync(command, args, null, cancellationToken);
+        var processResult = await _runProcess(command, args, null, cancellationToken);
         if (!processResult.Started)
         {
             return new(false, Type, Type, error: "Exec collection command could not be started.",
@@ -54,12 +96,80 @@ internal sealed class ExecSecretProvider : ISecretProvider, ISecretCollectionPro
                 failureKind: SecretCollectionFailureKind.ProviderUnavailable);
         }
 
-        settings.TryGetValue("valuePath", out var valuePath);
         return ParseCollection(processResult.StandardOutput, valuePath);
+    }
+
+    private static bool TryParseCollectionArguments(string? rawArgs, out IReadOnlyList<string> arguments)
+    {
+        arguments = [];
+        if (string.IsNullOrWhiteSpace(rawArgs))
+        {
+            return true;
+        }
+
+        var trimmed = rawArgs.Trim();
+        if (trimmed.Length > 0 && trimmed[0] == '[')
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(trimmed);
+                if (document.RootElement.ValueKind != JsonValueKind.Array)
+                {
+                    return false;
+                }
+
+                var parsed = new List<string>();
+                foreach (var value in document.RootElement.EnumerateArray())
+                {
+                    if (value.ValueKind != JsonValueKind.String)
+                    {
+                        return false;
+                    }
+
+                    parsed.Add(value.GetString()!);
+                }
+
+                arguments = parsed;
+                return true;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+
+        if (!HasBalancedQuotes(trimmed))
+        {
+            return false;
+        }
+
+        arguments = SecretProcessRunner.ParseArguments(trimmed);
+        return true;
+    }
+
+    private static bool HasBalancedQuotes(string value)
+    {
+        var quote = false;
+        foreach (var character in value)
+        {
+            if (character == '"')
+            {
+                quote = !quote;
+            }
+        }
+
+        return !quote;
     }
 
     internal static SecretCollectionResolution ParseCollection(string json, string? path)
     {
+        if (path is not null &&
+            (string.IsNullOrWhiteSpace(path) || path.Split('.').Any(string.IsNullOrWhiteSpace)))
+        {
+            return new(false, "exec", "exec", error: "Exec collection valuePath contains an empty path segment.",
+                failureKind: SecretCollectionFailureKind.InvalidConfiguration);
+        }
+
         try
         {
             using var doc = JsonDocument.Parse(json);
@@ -72,7 +182,14 @@ internal sealed class ExecSecretProvider : ISecretProvider, ISecretCollectionPro
             var element = doc.RootElement;
             if (!string.IsNullOrWhiteSpace(path))
             {
-                foreach (var segment in path.Split('.', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                var segments = path.Split('.');
+                if (segments.Any(string.IsNullOrWhiteSpace))
+                {
+                    return new(false, "exec", "exec", error: "Exec collection valuePath contains an empty path segment.",
+                        failureKind: SecretCollectionFailureKind.InvalidConfiguration);
+                }
+
+                foreach (var segment in segments)
                 {
                     if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(segment, out element))
                     {

@@ -57,6 +57,41 @@ public sealed class RepoConfigurationLoaderSecretsYamlTests
     }
 
     [Fact]
+    public async Task LoadAsyncRejectsConflictingCollectionProviderConfiguration()
+    {
+        var dir = Path.Join(Path.GetTempPath(), $"rexo-yaml-invalid-collections-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        var configPath = Path.Join(dir, "rexo.yml");
+        await File.WriteAllTextAsync(
+            configPath,
+            """
+            $schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
+            schemaVersion: "1.0"
+            name: invalid-yaml-collections
+            aliases: {}
+            secrets:
+              collections:
+                application:
+                  provider: env
+                  providerChain:
+                    - provider: exec
+            """);
+
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => RepoConfigurationLoader.LoadAsync(configPath, CancellationToken.None));
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+    }
+
+    [Fact]
     public void ApplyEnvironmentRetainsRepositoryCollectionsAndReplacesSameNameCollection()
     {
         var repositoryCollection = new RepoSecretCollectionConfig

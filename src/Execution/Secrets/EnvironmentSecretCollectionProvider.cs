@@ -24,6 +24,7 @@ internal sealed class EnvironmentSecretCollectionProvider : ISecretProvider, ISe
         SecretCollectionRequest request,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.Equals(Type, "gitlab", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(Type, "gitlab-ci", StringComparison.OrdinalIgnoreCase))
         {
@@ -56,29 +57,25 @@ internal sealed class EnvironmentSecretCollectionProvider : ISecretProvider, ISe
         var sourceComparer = OperatingSystem.IsWindows()
             ? StringComparer.OrdinalIgnoreCase
             : StringComparer.Ordinal;
+        var sourceComparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
         var selected = new Dictionary<string, (string Name, string Value)>(sourceComparer);
-        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var processNames = new Dictionary<string, string>(sourceComparer);
         foreach (var pair in Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>())
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var name = pair.Key?.ToString();
             var value = pair.Value?.ToString();
-            if (string.IsNullOrWhiteSpace(name) || !IsSelected(name, request))
+            if (string.IsNullOrWhiteSpace(name) || !IsSelected(name, request, sourceComparer, sourceComparison))
             {
                 continue;
             }
 
-            if (names.TryGetValue(name, out var existingName) &&
-                !existingName.Equals(name, StringComparison.Ordinal))
-            {
-                return Task.FromResult(new SecretCollectionResolution(
-                    false, Type, $"{Type}-environment",
-                    error: $"Environment collection contains ambiguous source names '{existingName}' and '{name}'."));
-            }
-
-            names[name] = name;
+            processNames.TryAdd(name, name);
             if (value is not null && !string.IsNullOrWhiteSpace(value))
             {
-                selected[name] = (name, value);
+                selected.TryAdd(name, (processNames[name], value));
             }
         }
 
@@ -86,24 +83,20 @@ internal sealed class EnvironmentSecretCollectionProvider : ISecretProvider, ISe
         {
             foreach (var (name, value) in request.FileEnvironment)
             {
-                if (string.IsNullOrWhiteSpace(name) || !IsSelected(name, request) ||
+                cancellationToken.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(name) ||
+                    !IsSelected(name, request, sourceComparer, sourceComparison) ||
                     string.IsNullOrWhiteSpace(value))
                 {
                     continue;
                 }
 
-                if (names.TryGetValue(name, out var existingName) &&
-                    !existingName.Equals(name, StringComparison.Ordinal))
-                {
-                    return Task.FromResult(new SecretCollectionResolution(
-                        false, Type, $"{Type}-environment",
-                        error: $"Environment collection contains ambiguous source names '{existingName}' and '{name}'."));
-                }
-
-                names[name] = name;
                 if (!selected.ContainsKey(name))
                 {
-                    selected[name] = (name, value);
+                    var effectiveName = processNames.TryGetValue(name, out var processName)
+                        ? processName
+                        : name;
+                    selected[name] = (effectiveName, value);
                 }
             }
         }
@@ -111,29 +104,33 @@ internal sealed class EnvironmentSecretCollectionProvider : ISecretProvider, ISe
         var members = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (name, value) in selected.Values)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             members.Add(name, value);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         return Task.FromResult(new SecretCollectionResolution(true, Type, $"{Type}-environment", members));
     }
 
-    private static bool IsSelected(string name, SecretCollectionRequest request)
+    private static bool IsSelected(
+        string name,
+        SecretCollectionRequest request,
+        StringComparer sourceComparer,
+        StringComparison sourceComparison)
     {
         var prefix = request.Prefix;
-        if (!string.IsNullOrEmpty(prefix) && !name.StartsWith(prefix, StringComparison.Ordinal))
+        if (!string.IsNullOrEmpty(prefix) && !name.StartsWith(prefix, sourceComparison))
         {
             return false;
         }
 
-        if (request.Exclude?.Contains(name, StringComparer.OrdinalIgnoreCase) == true)
+        if (request.Exclude?.Contains(name, sourceComparer) == true)
         {
             return false;
         }
 
         return request.Include is not { Count: > 0 } ||
-            request.Include.Contains(name, OperatingSystem.IsWindows()
-                ? StringComparer.OrdinalIgnoreCase
-                : StringComparer.Ordinal);
+            request.Include.Contains(name, sourceComparer);
     }
 
     private static string? GetEnvironmentValue(string? name)

@@ -8,6 +8,18 @@ internal sealed class OnePasswordSecretProvider : ISecretProvider, ISecretCollec
 {
     private const string DefaultCommand = "op";
     private const string DefaultSubcommand = "read";
+    private readonly Func<string, IReadOnlyList<string>, IReadOnlyDictionary<string, string>?, CancellationToken, Task<PrivateSecretProcess.Result>> _runProcess;
+
+    public OnePasswordSecretProvider()
+        : this(PrivateSecretProcess.RunAsync)
+    {
+    }
+
+    internal OnePasswordSecretProvider(
+        Func<string, IReadOnlyList<string>, IReadOnlyDictionary<string, string>?, CancellationToken, Task<PrivateSecretProcess.Result>> runProcess)
+    {
+        _runProcess = runProcess;
+    }
 
     public string Type => "1password";
 
@@ -36,7 +48,7 @@ internal sealed class OnePasswordSecretProvider : ISecretProvider, ISecretCollec
             "--format=json",
         };
         var envOverrides = BuildEnvironmentOverrides(request.Auth);
-        var processResult = await PrivateSecretProcess.RunAsync(command, args, envOverrides, cancellationToken);
+        var processResult = await _runProcess(command, args, envOverrides, cancellationToken);
         if (!processResult.Started)
         {
             if (string.Equals(command, DefaultCommand, StringComparison.OrdinalIgnoreCase))

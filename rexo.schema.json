@@ -439,6 +439,11 @@
       "type": "object",
       "additionalProperties": false,
       "markdownDescription": "One runtime-aware provider candidate for a secret collection.",
+      "anyOf": [
+        { "required": ["provider"] },
+        { "required": ["providerRef"] }
+      ],
+      "not": { "required": ["provider", "providerRef"] },
       "properties": {
         "providerRef": { "type": "string", "description": "Reference to a named provider declared under secrets.providers." },
         "provider": { "type": "string", "description": "Inline provider type override." },
@@ -528,11 +533,28 @@
       "type": "object",
       "additionalProperties": false,
       "markdownDescription": "Named collection of secrets resolved from a provider. Collection members use the same logical secret namespace as secrets.items.",
+      "allOf": [
+        { "not": { "required": ["provider", "providerRef"] } },
+        {
+          "not": {
+            "allOf": [
+              {
+                "anyOf": [
+                  { "required": ["provider"] },
+                  { "required": ["providerRef"] }
+                ]
+              },
+              { "required": ["providerChain"] }
+            ]
+          }
+        }
+      ],
       "properties": {
         "providerRef": { "type": "string", "description": "Reference to a named provider under secrets.providers." },
         "provider": { "type": "string", "description": "Inline provider type. Defaults to the effective provider or env." },
         "providerChain": {
           "type": "array",
+          "minItems": 1,
           "items": { "$ref": "#/$defs/secretCollectionRouteConfig" },
           "description": "Ordered runtime-aware collection provider routes."
         },

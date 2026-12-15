@@ -28,13 +28,16 @@ public sealed record ExecutionContext(
     public string? CiBuildUrl { get; init; }
     public IReadOnlyDictionary<string, string> Args { get; init; } = new Dictionary<string, string>();
     public IReadOnlyDictionary<string, string?> Options { get; init; } = new Dictionary<string, string?>();
+    [JsonIgnore]
     public IReadOnlyDictionary<string, string> FileEnvironment { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+    [JsonIgnore]
     public IReadOnlyDictionary<string, string> ResolvedSecrets { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>All internally resolved secrets, including members hidden from templates.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyDictionary<string, string> SecretMaskingValues { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyDictionary<string, SecretResolutionMetadata> SecretMetadata { get; init; } = new Dictionary<string, SecretResolutionMetadata>(StringComparer.OrdinalIgnoreCase);
+    [JsonIgnore]
     public IReadOnlyDictionary<string, string> MappedSecretEnvironment { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
     public string CiVariablePrefix { get; init; } = "REXO_";
     public VersionResult? Version { get; init; }
@@ -81,4 +84,7 @@ public sealed record ExecutionContext(
     public string? GetEnvironmentValue(string name) =>
         System.Environment.GetEnvironmentVariable(name)
         ?? (FileEnvironment.TryGetValue(name, out var value) ? value : null);
+
+    public override string ToString() =>
+        $"Execution context: repository={RepositoryRoot}, branch={Branch}, ci={IsCi}";
 }

@@ -1371,7 +1371,7 @@ public static class BuiltinCommandRegistration
         }
 
         var fileEnvironment = RepositoryEnvironmentFiles.Load(invocation.WorkingDirectory);
-        var resolver = new ConfigSecretResolver(config!, fileEnvironment, SecretProviderRegistry.CreateDefault());
+        using var resolver = new ConfigSecretResolver(config!, fileEnvironment, SecretProviderRegistry.CreateDefault());
         var preflight = await resolver.PreflightRequiredAsync(
             Array.Empty<string>(),
             new HashSet<string>(StringComparer.OrdinalIgnoreCase),

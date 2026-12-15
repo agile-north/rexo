@@ -126,7 +126,7 @@ public sealed class ExecutionUserTests
         var providers = new SecretProviderRegistry();
         providers.Register(provider);
         var config = ConfigWithLogin(provider.Type);
-        var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), providers);
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), providers);
         var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
         Assert.True(preflight.Success);
         Assert.Equal(0, provider.Calls);
@@ -166,7 +166,7 @@ public sealed class ExecutionUserTests
 
         var result = await ExecuteAsync(config, repo.Root, providers);
         Assert.False(result.Success);
-        Assert.Equal(parallel ? 2 : 1, provider.Calls);
+        Assert.Equal(1, provider.Calls);
         Assert.Equal(parallel ? 2 : 1, result.Steps.Count);
         foreach (var step in result.Steps)
         {
@@ -185,7 +185,7 @@ public sealed class ExecutionUserTests
     public async Task WindowsMissingPasswordSecretFailsBeforeLogon()
     {
         if (!OperatingSystem.IsWindows()) return;
-        var resolver = new ConfigSecretResolver(new RepoConfig("empty", [], []), new Dictionary<string, string>(), new SecretProviderRegistry());
+        using var resolver = new ConfigSecretResolver(new RepoConfig("empty", [], []), new Dictionary<string, string>(), new SecretProviderRegistry());
         using var executor = CreateExecutor(resolver);
         var result = await executor.ExecuteAsync(
             RunStep() with { User = MissingAccount(), Domain = ".", PasswordSecret = "missing" },

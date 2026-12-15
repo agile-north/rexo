@@ -122,7 +122,14 @@ public static class ToolRunner
         dockerArgs.Add(containerImage);
         dockerArgs.AddRange(args);
 
-        return await RunProcessAsync("docker", dockerArgs, workingDirectory, cancellationToken, standardInput, null);
+        return await RunProcessAsync(
+            "docker",
+            dockerArgs,
+            workingDirectory,
+            cancellationToken,
+            standardInput,
+            null,
+            CollectMaskingValues(dockerArgs, envOverrides));
     }
 
     /// <summary>Runs a process with the given argument list (no shell expansion).</summary>
@@ -132,8 +139,10 @@ public static class ToolRunner
         string workingDirectory,
         CancellationToken cancellationToken,
         string? standardInput = null,
-        IReadOnlyDictionary<string, string?>? envOverrides = null)
+        IReadOnlyDictionary<string, string?>? envOverrides = null,
+        IReadOnlyCollection<string>? maskingValues = null)
     {
+        var valuesToMask = maskingValues ?? CollectMaskingValues(args, envOverrides);
         using var process = new Process
         {
             StartInfo = new ProcessStartInfo(fileName)
@@ -174,12 +183,12 @@ public static class ToolRunner
         var stdoutTask = ReadStreamAsync(
             process.StandardOutput,
             stdoutBuffer,
-            line => Console.WriteLine(line),
+            line => Console.WriteLine(Mask(line, valuesToMask)),
             cancellationToken);
         var stderrTask = ReadStreamAsync(
             process.StandardError,
             stderrBuffer,
-            line => Console.Error.WriteLine(line),
+            line => Console.Error.WriteLine(Mask(line, valuesToMask)),
             cancellationToken);
 
         await process.WaitForExitAsync(cancellationToken);
@@ -189,7 +198,7 @@ public static class ToolRunner
         var stdout = stdoutBuffer.ToString();
         var stderr = stderrBuffer.ToString();
 
-        return (process.ExitCode, stdout + stderr);
+        return (process.ExitCode, Mask(stdout + stderr, valuesToMask));
     }
 
     private static async Task ReadStreamAsync(
@@ -204,6 +213,55 @@ public static class ToolRunner
             buffer.AppendLine(line);
             onLine(line);
         }
+    }
+
+    private static IReadOnlyCollection<string> CollectMaskingValues(
+        IReadOnlyList<string> args,
+        IReadOnlyDictionary<string, string?>? envOverrides)
+    {
+        var values = (envOverrides?.Values ?? Array.Empty<string?>())
+            .OfType<string>()
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .ToList();
+
+        for (var index = 0; index < args.Count; index++)
+        {
+            var argument = args[index];
+            if (string.Equals(argument, "-e", StringComparison.Ordinal) &&
+                index + 1 < args.Count)
+            {
+                AddEnvironmentValue(args[index + 1], values);
+            }
+            else if (argument.StartsWith("--env=", StringComparison.Ordinal))
+            {
+                AddEnvironmentValue(argument["--env=".Length..], values);
+            }
+        }
+
+        return values.Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    private static void AddEnvironmentValue(string assignment, ICollection<string> values)
+    {
+        var separator = assignment.IndexOf('=');
+        if (separator >= 0 && separator < assignment.Length - 1)
+        {
+            var value = assignment[(separator + 1)..];
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                values.Add(value);
+            }
+        }
+    }
+
+    private static string Mask(string text, IReadOnlyCollection<string> secrets)
+    {
+        foreach (var secret in secrets.OrderByDescending(value => value.Length))
+        {
+            text = text.Replace(secret, "***", StringComparison.Ordinal);
+        }
+
+        return text;
     }
 
     /// <summary>Returns <c>true</c> when the artifact's <c>useDocker</c> setting is explicitly <c>false</c>.</summary>

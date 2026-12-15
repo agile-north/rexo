@@ -63,4 +63,87 @@ public sealed class ExecSecretCollectionTests
         Assert.DoesNotContain("sensitive", JsonSerializer.Serialize(request), StringComparison.Ordinal);
         Assert.DoesNotContain("sensitive", request.ToString(), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task ExecutesCollectionCommandWithMaterializedArgumentsAndValuePath()
+    {
+        string? invokedCommand = null;
+        IReadOnlyList<string>? invokedArguments = null;
+        var provider = new ExecSecretProvider((command, args, _, _) =>
+        {
+            invokedCommand = command;
+            invokedArguments = args;
+            return Task.FromResult(new PrivateSecretProcess.Result(
+                true,
+                0,
+                """{"data":{"API_KEY":"value"}}""",
+                false,
+                false));
+        });
+        var request = new SecretCollectionRequest(
+            "application",
+            "exec",
+            null,
+            "production",
+            Settings: new Dictionary<string, string>
+            {
+                ["command"] = "fake-secrets",
+                ["args"] = """["--selector","{selector}","--label","two words"]""",
+                ["valuePath"] = "data",
+            });
+
+        var result = await provider.ResolveCollectionAsync(request, CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal("fake-secrets", invokedCommand);
+        Assert.Equal(["--selector", "production", "--label", "two words"], invokedArguments);
+        Assert.Equal("value", result.Members!["API_KEY"]);
+    }
+
+    [Fact]
+    public async Task RejectsMalformedArgumentArrayAndPathBeforeInvokingCommand()
+    {
+        var invoked = false;
+        var provider = new ExecSecretProvider((_, _, _, _) =>
+        {
+            invoked = true;
+            return Task.FromResult(new PrivateSecretProcess.Result(true, 0, "{}", false, false));
+        });
+
+        var malformedArguments = await provider.ResolveCollectionAsync(
+            new SecretCollectionRequest("application", "exec", null, null,
+                Settings: new Dictionary<string, string>
+                {
+                    ["command"] = "fake-secrets",
+                    ["args"] = """["unterminated]""",
+                }),
+            CancellationToken.None);
+        var malformedPath = await provider.ResolveCollectionAsync(
+            new SecretCollectionRequest("application", "exec", null, null,
+                Settings: new Dictionary<string, string>
+                {
+                    ["command"] = "fake-secrets",
+                    ["valuePath"] = "data..secrets",
+                }),
+            CancellationToken.None);
+
+        Assert.False(malformedArguments.Success);
+        Assert.False(malformedPath.Success);
+        Assert.False(invoked);
+    }
+
+    [Fact]
+    public async Task ProviderProcessFailuresDoNotExposeProcessOutput()
+    {
+        var provider = new ExecSecretProvider((_, _, _, _) =>
+            Task.FromResult(new PrivateSecretProcess.Result(false, 1, null, false, false)));
+        var result = await provider.ResolveCollectionAsync(
+            new SecretCollectionRequest("application", "exec", null, null,
+                Settings: new Dictionary<string, string> { ["command"] = "fake-secrets" }),
+            CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal(SecretCollectionFailureKind.ProviderUnavailable, result.FailureKind);
+        Assert.DoesNotContain("sensitive", JsonSerializer.Serialize(result), StringComparison.Ordinal);
+    }
 }

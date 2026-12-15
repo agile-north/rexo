@@ -20,11 +20,16 @@ public sealed record SecretRequest(
 public sealed record SecretResolution(
     string Name,
     bool Success,
+    [property: JsonIgnore]
     string? Value,
     string Provider,
     string Source,
     string? Error = null,
-    bool Cached = false);
+    bool Cached = false)
+{
+    public override string ToString() =>
+        $"Secret resolution: name={Name}, provider={Provider}, success={Success}, cached={Cached}";
+}
 
 /// <summary>
 /// Non-sensitive metadata surfaced for diagnostics and explainability.
@@ -51,7 +56,14 @@ public sealed record SecretCachePolicy(
 public sealed record SecretPreflightResult(
     bool Success,
     IReadOnlyList<RexoError> Errors,
+    [property: JsonIgnore]
     IReadOnlyDictionary<string, string> ResolvedValues,
     IReadOnlyDictionary<string, SecretResolutionMetadata> Metadata,
+    [property: JsonIgnore]
     IReadOnlyDictionary<string, string> MappedEnvironment,
-    IReadOnlyDictionary<string, string>? AllResolvedValues = null);
+    [property: JsonIgnore]
+    IReadOnlyDictionary<string, string>? AllResolvedValues = null)
+{
+    public override string ToString() =>
+        $"Secret preflight: success={Success}, resolved={ResolvedValues.Count}, errors={Errors.Count}";
+}

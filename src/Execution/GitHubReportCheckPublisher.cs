@@ -62,7 +62,8 @@ internal static class GitHubReportCheckPublisher
         var api = host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
             ? "https://api.github.com/" : $"https://{host}/api/v3/";
         var path = $"{api}repos/{repository}/check-runs";
-        var secrets = SecretMasker.CollectSecretValues(context.ResolvedSecrets.Values
+        var secrets = SecretMasker.CollectSecretValues(context.SecretMaskingValues.Values
+            .Concat(context.ResolvedSecrets.Values)
             .Concat(context.MappedSecretEnvironment.Values).Append(token));
         var safeMarkdown = Limit(SecretMasker.Mask(markdown, secrets), 60000);
         var safeAnnotations = annotations.Select(annotation => new

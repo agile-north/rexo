@@ -32,7 +32,7 @@ public sealed class SecretCollectionExecutionTests
                     },
                 },
             };
-            var resolver = new ConfigSecretResolver(
+            using var resolver = new ConfigSecretResolver(
                 config,
                 new Dictionary<string, string>(),
                 SecretProviderRegistry.CreateDefault());
@@ -64,7 +64,7 @@ public sealed class SecretCollectionExecutionTests
                 },
             },
         };
-        var resolver = new ConfigSecretResolver(
+        using var resolver = new ConfigSecretResolver(
             config,
             new Dictionary<string, string>(),
             SecretProviderRegistry.CreateDefault());
@@ -98,7 +98,7 @@ public sealed class SecretCollectionExecutionTests
                     },
                 },
             };
-            var resolver = new ConfigSecretResolver(
+            using var resolver = new ConfigSecretResolver(
                 config,
                 new Dictionary<string, string>(),
                 SecretProviderRegistry.CreateDefault());
@@ -146,7 +146,7 @@ public sealed class SecretCollectionExecutionTests
                     Ci = new RepoCiOutputsConfig { Prefix = "APP_" },
                 },
             };
-            var resolver = new ConfigSecretResolver(
+            using var resolver = new ConfigSecretResolver(
                 config,
                 new Dictionary<string, string>(),
                 SecretProviderRegistry.CreateDefault());
@@ -192,7 +192,7 @@ public sealed class SecretCollectionExecutionTests
                     },
                 },
             };
-            var resolver = new ConfigSecretResolver(
+            using var resolver = new ConfigSecretResolver(
                 config,
                 new Dictionary<string, string>(),
                 SecretProviderRegistry.CreateDefault());
@@ -242,7 +242,7 @@ public sealed class SecretCollectionExecutionTests
                     },
                 },
             };
-            var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+            using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
 
             var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
 
@@ -274,7 +274,7 @@ public sealed class SecretCollectionExecutionTests
                     },
                 },
             };
-            var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+            using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
 
             var preflight = await resolver.PreflightRequiredAsync(
                 ["DATABASE_PASSWORD"],
@@ -306,7 +306,7 @@ public sealed class SecretCollectionExecutionTests
                     },
                 },
             };
-            var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+            using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
 
             var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
             var value = await resolver.GetSecretValueAsync("API_KEY", CancellationToken.None);
@@ -337,7 +337,7 @@ public sealed class SecretCollectionExecutionTests
                     },
                 },
             };
-            var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+            using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
 
             var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
 
@@ -373,7 +373,7 @@ public sealed class SecretCollectionExecutionTests
                         },
                     },
                 };
-                var resolver = new ConfigSecretResolver(
+                using var resolver = new ConfigSecretResolver(
                     config,
                     new Dictionary<string, string>(),
                     SecretProviderRegistry.CreateDefault());
@@ -412,7 +412,7 @@ public sealed class SecretCollectionExecutionTests
                     },
                 },
             };
-            var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+            using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
 
             var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
 
@@ -444,6 +444,258 @@ public sealed class SecretCollectionExecutionTests
                 Environment.SetEnvironmentVariable(name, original);
             }
         }
+
+        [Fact]
+        public async Task WindowsProcessVariableWinsOverCaseVariantFileVariable()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
+            const string processName = "REXO_COLLECTION_CASE_IDENTITY";
+            const string fileName = "rexo_collection_case_identity";
+            var original = Environment.GetEnvironmentVariable(processName);
+            Environment.SetEnvironmentVariable(processName, "process-value");
+            try
+            {
+                var provider = new EnvironmentSecretCollectionProvider();
+                var result = await provider.ResolveCollectionAsync(
+                    new SecretCollectionRequest(
+                        "application",
+                        "env",
+                        null,
+                        null,
+                        FileEnvironment: new Dictionary<string, string> { [fileName] = "file-value" },
+                        Include: [fileName]),
+                    CancellationToken.None);
+
+                Assert.True(result.Success);
+                Assert.Equal("process-value", Assert.Single(result.Members!).Value);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(processName, original);
+            }
+        }
+
+        [Fact]
+        public async Task UnixCaseDistinctSourceNamesCollideInLogicalNamespace()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
+            const string upperName = "REXO_COLLECTION_CASE_LOGICAL";
+            const string lowerName = "rexo_collection_case_logical";
+            var originalUpper = Environment.GetEnvironmentVariable(upperName);
+            var originalLower = Environment.GetEnvironmentVariable(lowerName);
+            Environment.SetEnvironmentVariable(upperName, "upper-value");
+            Environment.SetEnvironmentVariable(lowerName, "lower-value");
+            try
+            {
+                var config = new RepoConfig("collections", [], [])
+                {
+                    Secrets = new RepoSecretsConfig
+                    {
+                        Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                        {
+                            ["application"] = new() { Provider = "env", Include = [upperName, lowerName] },
+                        },
+                    },
+                };
+                using var resolver = new ConfigSecretResolver(
+                    config,
+                    new Dictionary<string, string>(),
+                    SecretProviderRegistry.CreateDefault());
+
+                var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+                Assert.False(preflight.Success);
+                Assert.Contains(preflight.Errors, error => error.Message.Contains("duplicate logical member", StringComparison.Ordinal));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(upperName, originalUpper);
+                Environment.SetEnvironmentVariable(lowerName, originalLower);
+            }
+        }
+
+        [Fact]
+        public async Task LateOptionalCollectionSafetyFailuresAreStructuredAndFatal()
+        {
+            var provider = new FakeCollectionProvider("custom",
+                new Dictionary<string, string> { ["unsafe\nname"] = "sensitive-value" });
+            var registry = SecretProviderRegistry.CreateDefault();
+            registry.Register(provider);
+            var config = new RepoConfig("collections", [], [])
+            {
+                Secrets = new RepoSecretsConfig
+                {
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                    {
+                        ["optional"] = new() { Provider = "custom", Required = false },
+                    },
+                },
+            };
+            using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+            var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+            var error = await Assert.ThrowsAsync<SecretResolutionException>(
+                () => resolver.GetSecretValueAsync("API_KEY", CancellationToken.None));
+
+            Assert.True(preflight.Success);
+            Assert.Contains(error.Errors, item => item.Code == ErrorCodes.SecretResolutionFailed);
+            Assert.DoesNotContain("sensitive-value", error.ToString(), StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task OptionalAvailabilityFailureIsToleratedWithoutARequiredConsumer()
+        {
+            var registry = SecretProviderRegistry.CreateDefault();
+            registry.Register(new FailingCollectionProvider("custom"));
+            var config = new RepoConfig("collections", [], [])
+            {
+                Secrets = new RepoSecretsConfig
+                {
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                    {
+                        ["optional"] = new() { Provider = "custom", Required = false },
+                    },
+                },
+            };
+            using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+            var preflight = await resolver.PreflightRequiredAsync(
+                Array.Empty<string>(),
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                Array.Empty<string>(),
+                activateEnvironmentCollections: true,
+                cancellationToken: CancellationToken.None,
+                activateOptionalCollections: true);
+
+            Assert.True(preflight.Success);
+            Assert.False(resolver.CollectionResolutions["optional"].Success);
+            Assert.DoesNotContain("provider-secret-error", resolver.CollectionResolutions["optional"].Error ?? string.Empty, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task LateLookupDiscoversHigherPriorityEnvironmentCollectionBeforeReturning()
+        {
+            var registry = SecretProviderRegistry.CreateDefault();
+            registry.Register(new FakeCollectionProvider("repository",
+                new Dictionary<string, string> { ["API_KEY"] = "repository-value" }));
+            registry.Register(new FakeCollectionProvider("environment-provider",
+                new Dictionary<string, string> { ["API_KEY"] = "environment-value" }));
+            var config = new RepoConfig("collections", [], [])
+            {
+                Secrets = new RepoSecretsConfig
+                {
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                    {
+                        ["repository"] = new() { Provider = "repository", Required = true },
+                        ["production"] = new() { Provider = "environment-provider", Required = false },
+                    },
+                },
+                EnvironmentSpecificSecretCollectionNames = new HashSet<string>(["production"], StringComparer.OrdinalIgnoreCase),
+            };
+            using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+            var preflight = await resolver.PreflightRequiredAsync(
+                Array.Empty<string>(),
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                Array.Empty<string>(),
+                activateEnvironmentCollections: true,
+                cancellationToken: CancellationToken.None);
+            var first = await resolver.GetSecretValueAsync("API_KEY", CancellationToken.None);
+            var second = await resolver.GetSecretValueAsync("API_KEY", CancellationToken.None);
+
+            Assert.True(preflight.Success);
+            Assert.Equal("environment-value", first);
+            Assert.Equal(first, second);
+        }
+
+        [Fact]
+        public async Task UnavailableOptionalEnvironmentCollectionFallsBackToRepositoryMember()
+        {
+            var registry = SecretProviderRegistry.CreateDefault();
+            registry.Register(new FakeCollectionProvider("repository",
+                new Dictionary<string, string> { ["API_KEY"] = "repository-value" }));
+            registry.Register(new FailingCollectionProvider("environment-provider"));
+            var config = new RepoConfig("collections", [], [])
+            {
+                Secrets = new RepoSecretsConfig
+                {
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                    {
+                        ["repository"] = new() { Provider = "repository", Required = true },
+                        ["production"] = new() { Provider = "environment-provider", Required = false },
+                    },
+                },
+                EnvironmentSpecificSecretCollectionNames = new HashSet<string>(["production"], StringComparer.OrdinalIgnoreCase),
+            };
+            using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+            var preflight = await resolver.PreflightRequiredAsync(
+                Array.Empty<string>(),
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                Array.Empty<string>(),
+                activateEnvironmentCollections: true,
+                cancellationToken: CancellationToken.None);
+            var value = await resolver.GetSecretValueAsync("API_KEY", CancellationToken.None);
+
+            Assert.True(preflight.Success);
+            Assert.Equal("repository-value", value);
+        }
+
+        [Fact]
+        public async Task LateIndividualMappingConflictsWithRegisteredCollectionMapping()
+        {
+            var originalCredential = Environment.GetEnvironmentVariable("REXO_TEST_SECRET_MAPPING_CREDENTIAL");
+            Environment.SetEnvironmentVariable("REXO_TEST_SECRET_MAPPING_CREDENTIAL", "credential-value");
+            try
+            {
+                var registry = SecretProviderRegistry.CreateDefault();
+                registry.Register(new FakeCollectionProvider("custom",
+                    new Dictionary<string, string> { ["API_KEY"] = "collection-value" }));
+                var config = new RepoConfig("collections", [], [])
+                {
+                    Secrets = new RepoSecretsConfig
+                    {
+                        Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                        {
+                            ["application"] = new() { Provider = "custom", Include = ["API_KEY"], MapToEnv = true },
+                        },
+                        Items = new Dictionary<string, RepoSecretConfig>
+                        {
+                            ["credential"] = new()
+                            {
+                                Provider = "env",
+                                Env = "REXO_TEST_SECRET_MAPPING_CREDENTIAL",
+                                Required = false,
+                                ExposeInTemplates = false,
+                                MapToEnv = "API_KEY",
+                            },
+                        },
+                    },
+                };
+                using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+                var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+                var error = await Assert.ThrowsAsync<SecretResolutionException>(
+                    () => resolver.GetSecretValueAsync("credential", CancellationToken.None));
+
+                Assert.True(preflight.Success);
+                Assert.Contains(error.Errors, item => item.Message.Contains("both map to runtime environment variable 'API_KEY'", StringComparison.Ordinal));
+                Assert.Equal("collection-value", resolver.MappedEnvironment["API_KEY"]);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("REXO_TEST_SECRET_MAPPING_CREDENTIAL", originalCredential);
+            }
+        }
+
     [Fact]
     public void OnePasswordCollectionJsonParsingPreservesValues()
     {
@@ -493,5 +745,23 @@ public sealed class SecretCollectionExecutionTests
             SecretCollectionRequest request,
             CancellationToken cancellationToken) =>
             Task.FromResult(new SecretCollectionResolution(true, Type, "test", members));
+    }
+
+    private sealed class FailingCollectionProvider(string type) : ISecretProvider, ISecretCollectionProvider
+    {
+        public string Type => type;
+
+        public Task<SecretResolution> ResolveAsync(SecretRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(new SecretResolution(request.Name, false, null, Type, "test"));
+
+        public Task<SecretCollectionResolution> ResolveCollectionAsync(
+            SecretCollectionRequest request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new SecretCollectionResolution(
+                false,
+                Type,
+                "test",
+                error: "provider-secret-error",
+                failureKind: SecretCollectionFailureKind.ProviderUnavailable));
     }
 }

@@ -269,7 +269,7 @@ public sealed class ConfigCommandLoader
                 EnvironmentSpecificSecretNames = null,
                 EnvironmentSpecificSecretCollectionNames = null,
             };
-        var secretResolver = new ConfigSecretResolver(secretConfig, fileEnvironment, _secretProviders);
+        using var secretResolver = new ConfigSecretResolver(secretConfig, fileEnvironment, _secretProviders);
         var deferredEnvironmentSecretNames = secretConfig.EnvironmentSpecificSecretNames is { } environmentSecretNames
             ? new HashSet<string>(environmentSecretNames, StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -366,6 +366,15 @@ public sealed class ConfigCommandLoader
                 .Where(secret => !string.IsNullOrWhiteSpace(secret))
                 .Select(secret => secret!)
                 .ToArray();
+            var hostPasswordSecrets = OperatingSystem.IsWindows()
+                ? resolvedSteps
+                    .Where(step => !string.IsNullOrWhiteSpace(step.User) &&
+                        !string.IsNullOrWhiteSpace(step.PasswordSecret))
+                    .Select(step => _templateRenderer.Render(step.PasswordSecret!, context))
+                    .Where(secret => !string.IsNullOrWhiteSpace(secret) &&
+                        !secret.Contains("{{", StringComparison.Ordinal))
+                    .ToArray()
+                : [];
             var environmentSecretsToPreflight = commandConfig.UsesEnvironment == true &&
                 secretConfig.Secrets?.Items is { } secretItems
                     ? deferredEnvironmentSecretNames
@@ -376,6 +385,7 @@ public sealed class ConfigCommandLoader
             var requiredSecrets = (normalizedCommandConfig.RequiredSecrets ?? [])
                 .Concat(baseRequiredSecretNames)
                 .Concat(mountedSecrets)
+                .Concat(hostPasswordSecrets)
                 .Concat(environmentSecretsToPreflight)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
@@ -417,12 +427,10 @@ public sealed class ConfigCommandLoader
 
             context = context with
             {
-                ResolvedSecrets = new Dictionary<string, string>(secretPreflight.ResolvedValues, StringComparer.OrdinalIgnoreCase),
-                SecretMaskingValues = new Dictionary<string, string>(
-                    secretPreflight.AllResolvedValues ?? secretPreflight.ResolvedValues,
-                    StringComparer.OrdinalIgnoreCase),
-                SecretMetadata = new Dictionary<string, SecretResolutionMetadata>(secretPreflight.Metadata, StringComparer.OrdinalIgnoreCase),
-                MappedSecretEnvironment = new Dictionary<string, string>(secretPreflight.MappedEnvironment, StringComparer.Ordinal),
+                ResolvedSecrets = secretPreflight.ResolvedValues,
+                SecretMaskingValues = secretPreflight.AllResolvedValues ?? secretPreflight.ResolvedValues,
+                SecretMetadata = secretPreflight.Metadata,
+                MappedSecretEnvironment = secretPreflight.MappedEnvironment,
             };
             var resolvedOutputs = BuildOutputsContext(config, context);
             context = context with { ResolvedOutputs = resolvedOutputs };
@@ -434,6 +442,7 @@ public sealed class ConfigCommandLoader
 
             // Group consecutive parallel steps; sequential steps are singleton groups
             var stepGroups = GroupSteps(resolvedSteps);
+            var structuredErrors = new List<RexoError>();
 
             foreach (var group in stepGroups)
             {
@@ -478,6 +487,7 @@ public sealed class ConfigCommandLoader
                 foreach (var (stepConfig, stepResult) in executed)
                 {
                     stepResults.Add(stepResult);
+                    structuredErrors.AddRange(stepResult.StructuredErrors);
                     currentContext = currentContext.WithStep(stepResult);
 
                     if (stepResult.Outputs.TryGetValue("__version", out var versionObj) &&
@@ -520,6 +530,7 @@ public sealed class ConfigCommandLoader
                     Version = currentContext.Version,
                     Artifacts = artifactEntries,
                     PushDecisions = pushDecisionEntries,
+                    StructuredErrors = structuredErrors,
                 }
                 : new CommandResult(
                     commandName,
@@ -532,6 +543,7 @@ public sealed class ConfigCommandLoader
                     Version = currentContext.Version,
                     Artifacts = artifactEntries,
                     PushDecisions = pushDecisionEntries,
+                    StructuredErrors = structuredErrors,
                 };
 
             if (emitCommandManifest)

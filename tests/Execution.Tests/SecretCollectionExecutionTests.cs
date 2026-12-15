@@ -404,6 +404,60 @@ public sealed class SecretCollectionExecutionTests
     }
 
     [Fact]
+    public async Task EstablishedPrefixOwnershipSurvivesLaterRouteExclusionRegardlessOfRouteOrder()
+    {
+        async Task AssertForwardAndReverseAsync(
+            IReadOnlyList<RepoSecretCollectionRouteConfig> routes)
+        {
+            var first = new FakeCollectionProvider("first",
+                new Dictionary<string, string> { ["APP_OTHER"] = "first-other" });
+            var second = new FakeCollectionProvider("second",
+                new Dictionary<string, string> { ["APP_OTHER"] = "second-other" });
+            var registry = SecretProviderRegistry.CreateDefault();
+            registry.Register(first);
+            registry.Register(second);
+            var config = new RepoConfig("collections", [], [])
+            {
+                Secrets = new RepoSecretsConfig
+                {
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                    {
+                        ["application"] = new()
+                        {
+                            ProviderChain = routes,
+                            Prefix = "APP_",
+                            StripPrefix = false,
+                            Required = true,
+                        },
+                    },
+                },
+            };
+            using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+            var preflight = await resolver.PreflightRequiredAsync(
+                ["APP_PASSWORD"],
+                new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+                CancellationToken.None);
+
+            Assert.False(preflight.Success);
+            Assert.False(resolver.CollectionResolutions["application"].Success);
+            Assert.Contains(preflight.Errors, error =>
+                error.Message.Contains("Required secret 'APP_PASSWORD'", StringComparison.Ordinal));
+        }
+
+        await AssertForwardAndReverseAsync(
+        [
+            new RepoSecretCollectionRouteConfig { Provider = "first" },
+            new RepoSecretCollectionRouteConfig { Provider = "second", Exclude = ["APP_PASSWORD"] },
+        ]);
+        await AssertForwardAndReverseAsync(
+        [
+            new RepoSecretCollectionRouteConfig { Provider = "second", Exclude = ["APP_PASSWORD"] },
+            new RepoSecretCollectionRouteConfig { Provider = "first" },
+        ]);
+    }
+
+    [Fact]
     public async Task TwoUnrestrictedCollectionsIndependentlySatisfyRequiredMembers()
     {
         var database = new FakeCollectionProvider("database",

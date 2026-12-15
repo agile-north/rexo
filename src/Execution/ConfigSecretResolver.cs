@@ -2116,7 +2116,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             else if (!string.IsNullOrEmpty(prefix) &&
                 logicalName.StartsWith(prefix, sourceComparison))
             {
-                known = exclude?.Contains(logicalName, sourceComparer) != true;
+                known |= exclude?.Contains(logicalName, sourceComparer) != true;
             }
         }
 

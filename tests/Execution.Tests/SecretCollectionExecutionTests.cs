@@ -674,24 +674,43 @@ public sealed class SecretCollectionExecutionTests
             Environment.SetEnvironmentVariable(lowerName, "lower-value");
             try
             {
+                var environmentProvider = new EnvironmentSecretCollectionProvider();
+                var sourceResult = await environmentProvider.ResolveCollectionAsync(
+                    new SecretCollectionRequest(
+                        "application",
+                        "env",
+                        null,
+                        null,
+                        Include: [upperName, lowerName]),
+                    CancellationToken.None);
+                Assert.True(sourceResult.Success);
+                var sourceMembers = sourceResult.Members!;
+                Assert.Equal(2, sourceMembers.Count);
+
+                var collectionProvider = new FakeCollectionProvider("custom", sourceMembers);
+                var registry = SecretProviderRegistry.CreateDefault();
+                registry.Register(collectionProvider);
                 var config = new RepoConfig("collections", [], [])
                 {
                     Secrets = new RepoSecretsConfig
                     {
                         Collections = new Dictionary<string, RepoSecretCollectionConfig>
                         {
-                            ["application"] = new() { Provider = "env", Include = [upperName, lowerName] },
+                            ["application"] = new() { Provider = "custom" },
                         },
                     },
                 };
                 using var resolver = new ConfigSecretResolver(
                     config,
                     new Dictionary<string, string>(),
-                    SecretProviderRegistry.CreateDefault());
+                    registry);
 
                 var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
 
                 Assert.False(preflight.Success);
+                Assert.Equal(
+                    SecretCollectionFailureKind.UnsafeMapping,
+                    resolver.CollectionResolutions["application"].FailureKind);
                 var collision = Assert.Single(preflight.Errors, error =>
                     error.Code == ErrorCodes.SecretResolutionFailed &&
                     error.Message.Contains("duplicate logical member", StringComparison.Ordinal));

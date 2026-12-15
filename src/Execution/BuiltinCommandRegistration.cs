@@ -1430,7 +1430,7 @@ public static class BuiltinCommandRegistration
                     $"source={source}",
                 };
 
-                var mappedEnvironmentNames = resolved && metadata?.Mappings is { Count: > 0 }
+                var mappedEnvironmentNames = resolved && metadata!.Mappings is { Count: > 0 }
                     ? metadata.Mappings
                     : GetMappedEnvironmentNames(definition);
                 if (mappedEnvironmentNames is { Count: > 0 })

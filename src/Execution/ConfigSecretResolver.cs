@@ -297,12 +297,10 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
 
     private void MarkPublishedCollectionValues()
     {
-        foreach (var name in _collectionValues.Keys)
+        foreach (var name in _collectionValues.Keys.Where(name =>
+            _resolvedValues.ContainsKey(name) || _mappedEnvironment.ContainsKey(name)))
         {
-            if (_resolvedValues.ContainsKey(name) || _mappedEnvironment.ContainsKey(name))
-            {
-                _publishedCollectionNames.Add(name);
-            }
+            _publishedCollectionNames.Add(name);
         }
     }
 
@@ -358,20 +356,19 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             var conflictingMappings = new List<string>();
             if (result.Value is not null)
             {
-                foreach (var mappedEnvironmentName in mappedEnvironmentNames)
+                foreach (var mappedEnvironmentName in mappedEnvironmentNames.Where(mappedName =>
+                    _mappingOwners.TryGetValue(mappedName, out var owner) &&
+                    !owner.SecretName.Equals(name, StringComparison.OrdinalIgnoreCase) &&
+                    owner.Origin.StartsWith("collection ", StringComparison.Ordinal)))
                 {
-                    if (_mappingOwners.TryGetValue(mappedEnvironmentName, out var owner) &&
-                        !owner.SecretName.Equals(name, StringComparison.OrdinalIgnoreCase) &&
-                        owner.Origin.StartsWith("collection ", StringComparison.Ordinal))
+                    var owner = _mappingOwners[mappedEnvironmentName];
+                    _mappingErrors.Add(new RexoError(ErrorCodes.SecretResolutionFailed,
+                        $"Secret '{name}' and {owner.Origin} secret '{owner.SecretName}' both map to runtime environment variable '{mappedEnvironmentName}'.")
                     {
-                        _mappingErrors.Add(new RexoError(ErrorCodes.SecretResolutionFailed,
-                            $"Secret '{name}' and {owner.Origin} secret '{owner.SecretName}' both map to runtime environment variable '{mappedEnvironmentName}'.")
-                        {
-                            Source = $"secrets.items.{name}",
-                            SuggestedFix = "Assign different runtime environment variable names or remove one mapping.",
-                        });
-                        conflictingMappings.Add(mappedEnvironmentName);
-                    }
+                        Source = $"secrets.items.{name}",
+                        SuggestedFix = "Assign different runtime environment variable names or remove one mapping.",
+                    });
+                    conflictingMappings.Add(mappedEnvironmentName);
                 }
             }
 
@@ -1043,31 +1040,29 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 if (include is { Count: > 0 })
                 {
                     var transformedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var sourceName in include)
+                    foreach (var sourceName in include.Where(sourceName =>
+                        (string.IsNullOrEmpty(prefix) || sourceName.StartsWith(prefix, sourceComparison)) &&
+                        exclude?.Contains(sourceName, sourceComparer) != true))
                     {
-                        if ((string.IsNullOrEmpty(prefix) || sourceName.StartsWith(prefix, sourceComparison)) &&
-                            exclude?.Contains(sourceName, sourceComparer) != true)
+                        var logicalName = stripPrefix ? sourceName[prefix!.Length..] : sourceName;
+                        if (!TryNormalizeCollectionName(
+                                logicalName,
+                                collection.ExposeInTemplates == true,
+                                collection.MapToEnv == true,
+                                out var safeName))
                         {
-                            var logicalName = stripPrefix ? sourceName[prefix!.Length..] : sourceName;
-                            if (!TryNormalizeCollectionName(
-                                    logicalName,
-                                    collection.ExposeInTemplates == true,
-                                    collection.MapToEnv == true,
-                                    out var safeName))
-                            {
-                                errors.Add(CollectionConfigurationError(name,
-                                    $"included member '{sourceName}' transforms to an invalid logical name."));
-                            }
-                            else if (!transformedNames.Add(safeName))
-                            {
-                                errors.Add(CollectionConfigurationError(name,
+                            errors.Add(CollectionConfigurationError(name,
+                                $"included member '{sourceName}' transforms to an invalid logical name."));
+                        }
+                        else if (!transformedNames.Add(safeName))
+                        {
+                            errors.Add(CollectionConfigurationError(name,
                                 $"included members transform to duplicate logical name '{safeName}'."));
-                            }
-                            else if (collection.MapToEnv == true && IsReservedCollectionMapping(safeName))
-                            {
-                                errors.Add(CollectionConfigurationError(name,
-                                    $"included member '{safeName}' maps to a reserved runtime variable."));
-                            }
+                        }
+                        else if (collection.MapToEnv == true && IsReservedCollectionMapping(safeName))
+                        {
+                            errors.Add(CollectionConfigurationError(name,
+                                $"included member '{safeName}' maps to a reserved runtime variable."));
                         }
                     }
                 }

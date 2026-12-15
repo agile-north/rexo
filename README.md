@@ -99,6 +99,8 @@ Start with the [documentation index](docs/README.md), [getting started](docs/get
 - [Output Contract](docs/configuration/output-contract.md) — `--json`, `--json-file`, sidecar manifest fields
 - [CI/CD Emission Reference](docs/configuration/ci-output-emission.md) — Complete safe/full variable catalogs, provider destinations, and release gates
 - [Template Variables](docs/configuration/templates.md) — Variables, filters, expressions
+- [Secrets](docs/configuration/secrets.md) — Individual secrets and shared provider concepts
+- [Secret Collections](docs/configuration/secret-collections.md) — Import named secrets from environment variables, 1Password Developer Environments and other supported providers
 
 **Lifecycle & Execution:**
 

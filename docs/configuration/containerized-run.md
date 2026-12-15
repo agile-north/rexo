@@ -83,7 +83,7 @@ Optional container fields:
   container paths. Host sources must exist and resolve inside the repository unless
   `allowOutsideRepository: true` is set. Mounts are read-only by default.
 
-Secret mounts use `{ secret: <logical-name>, target: <absolute-path> }`. Rexo preflights
+Secret mounts use `{ secret: <logical-name>, target: <absolute-path> }`, referencing an individual secret or [collection member](secret-collections.md#consume-collection-members). Rexo preflights
 secrets referenced by container mounts before any command step runs, writes each secret to a
 temporary file with owner-only permissions where supported, mounts it read-only, and removes
 the temporary file after the step completes. A missing or unresolved secret fails the command

@@ -2,11 +2,11 @@
 
 Rexo supports first-class secret resolution through a top-level `secrets` section.
 
-Use `secrets.items` to define named secrets, then consume them through:
+Choose `secrets.items` for individually configured named secrets, or [secret collections](secret-collections.md) (`secrets.collections`) to import multiple named values through one provider. Both share the same logical namespace. Consume secrets through:
 
 - template values: `{{secrets.<name>}}`
-- mapped runtime environment variables via `mapToEnv`
-- Windows host logon credentials via command/run-step `passwordSecret`, a named secret reference
+- mapped runtime environment variables via `mapToEnv` (a variable name for an individual item, a boolean opt-in for a collection)
+- supported named-secret consumers, such as Windows host logon credentials via command/run-step `passwordSecret` and container secret mounts
 
 ## Windows Host Logon Passwords
 
@@ -80,6 +80,14 @@ than inherit the command's credentials. Unix host switching does not use Windows
         "settings": {
           "command": "my-secret-cli"
         }
+      }
+    },
+    "collections": {
+      "application": {
+        "provider": "env",
+        "prefix": "APP_",
+        "stripPrefix": true,
+        "mapToEnv": true
       }
     },
     "items": {
@@ -221,147 +229,27 @@ Both `fallbackToEnvironment` and `stopOnFirstError` can be set at `secrets.defau
 
 ## Secret collections
 
-Collections retrieve multiple named secrets through an existing provider. Members share the same logical namespace as `secrets.items`; they do not require collection-name prefixes in templates or environment mappings.
-
-```yaml
-secrets:
-  collections:
-    application:
-      provider: 1password
-      selector: "<environment-id>"
-      mapToEnv: true
-```
-
-Choose one of `provider`, `providerRef`, or `providerChain`. If none is set, Rexo uses the applicable `secrets.defaults.providerChain`, then `secrets.defaults.provider`, and finally `env`. Collection routes inherit provider selection and runtime applicability from the default chain, but do not inherit its individual-secret selectors; set a collection-appropriate `selector` when the selected provider requires one.
-
-Collection exposure is opt-in. `mapToEnv: true` maps every imported member to its same-name runtime variable. `exposeInTemplates: true` makes the member available as `{{secrets.NAME}}`. Neither setting enables the other.
-
-Environment collections require a prefix or explicit include list, preventing accidental import of the entire process environment:
-
-```yaml
-secrets:
-  collections:
-    application:
-      prefix: APP_
-      stripPrefix: true
-      mapToEnv: true
-    publishing:
-      include: [NUGET_API_KEY, DOCKER_LOGIN_USERNAME, DOCKER_LOGIN_PASSWORD]
-      mapToEnv: true
-```
-
-Use `exclude` to remove names and `stripPrefix: true` to remove a matching prefix after filtering. A route-level `stripPrefix` overrides the collection setting, including when set to `false`. Includes are intersected with the prefix and exclusions; every selected include must exist in a complete candidate. Omit an unused filter; explicitly empty `include` or `exclude` lists are invalid, as are duplicate filter entries. Prefixes and filter entries must be non-empty and contain no control characters. Source names use provider-appropriate comparison, while transformed logical names share the case-insensitive Rexo namespace.
-
-Collections follow `secrets.defaults.required`, defaulting to `true`; set `required: false` for an optional source. Command `requiredSecrets` names participate in candidate completeness when the collection filters could supply them. If a candidate is incomplete, Rexo tries the next applicable route and never merges values from different candidates. Optional collections are discovered when a required consumer requests a logical member.
-
-Explicit `secrets.items.<name>` entries take precedence over collection members, but do not satisfy a collection's own include requirements. Selected execution-environment collections override repository collections; same-priority collections cannot provide the same logical name. Runtime mapping collisions involving a collection fail rather than silently replacing another value. Candidate values and mappings are published only after the complete candidate passes filtering, required-member and collision checks.
+Collections supplement individual secrets with bulk provider resolution. They use the same logical namespace and support independent runtime mapping and template exposure. See the dedicated [secret collections reference](secret-collections.md) for a runnable quickstart, property and provider capability tables, filtering, atomic fallback, precedence, environment overlays, examples and troubleshooting.
 
 ### Provider chains
 
-Collections use the same runtime-aware provider routes as individual secrets:
-
-```yaml
-secrets:
-  collections:
-    publishing:
-      providerChain:
-        - provider: 1password
-          selector: "<publishing-environment-id>"
-          runtime: local
-        - provider: env
-          runtime: ci
-      include: [NUGET_API_KEY, DOCKER_LOGIN_USERNAME, DOCKER_LOGIN_PASSWORD]
-      mapToEnv: true
-```
-
-Fallback is collection-level and atomic: Rexo filters, transforms, dereferences supported environment-backed `op://` values, and validates membership before accepting a candidate. An incomplete candidate is discarded rather than combined with another provider. Cancellation, invalid configuration, unsupported capabilities, and unsafe mappings do not trigger fallback. A collection never implicitly falls back to unrelated ambient environment variables.
+See [collection provider chains](secret-collections.md#ci-and-local-provider-chains).
 
 ### Environment-backed providers
 
-`env`, `github-actions`, `azure-devops`, `gitlab-ci`, and `gitlab` env mode implement environment-backed collection resolution. Resolution uses process environment values first, then non-empty file-backed environment values. `prefix` or `include` is mandatory for these providers.
+See [environment-backed collections](secret-collections.md#environment-backed-providers).
 
 ### 1Password Developer Environments
 
-1Password collection resolution requires 1Password CLI 2.43.0 or later and uses:
-
-```text
-op environment secret list <environment-id-or-name> --reveal --format=json
-```
-
-Environment IDs are recommended because names are not unique. Rexo inherits the CLI's ambient authentication and can pass `auth.serviceAccountToken` as `OP_SERVICE_ACCOUNT_TOKEN`. Native local authenticated retrieval was live-verified on 15 December 2026 with 1Password CLI 2.43.0 against a dedicated synthetic Developer Environment. The observed array-of-objects response matches Rexo's existing parser contract with string `name` and `value` fields and a boolean `concealed` field; concealed synthetic values were imported and mapped into a native child process successfully. Service-account and Connect authentication, non-concealed values, actual multiline values, actual leading/trailing whitespace, and direct template rendering remain separately unverified. The [command reference](https://www.1password.dev/cli/reference/management-commands/environment#environment-secret-list) lists this command as available from 2.42.0 and documents the returned name, value, and concealed status; the [Environment management guide](https://www.1password.dev/cli/manage-environments) recommends CLI 2.43.0 or later, so Rexo uses the more conservative minimum.
-
-Maintainers can verify the parser with a dedicated test Environment and synthetic values:
-
-1. Run `op --version` and update to a supported stable CLI 2.43.0 or newer if necessary.
-2. Create a dedicated non-production test Environment with `API_KEY` set to `synthetic-api-key-123`, `MULTILINE` set to `line-one\nline-two`, and `WHITESPACE` set to `  synthetic value  `. Mark at least one test value concealed.
-3. Run `op environment secret list <environment-id> --reveal --format=json`. Confirm the actual JSON structure contains each member name and revealed value, preserves whitespace and newlines, and reports concealed status. Live local-authenticated testing has confirmed the array-of-objects form with `name` and `value` for the 2.43.0 tested response; separately test other value formats and authentication modes rather than assuming additional coverage.
-4. Save this complete minimal Rexo configuration as `.rexo/rexo.yaml`, replacing only `<environment-id>`:
-
-```yaml
-$schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
-schemaVersion: "1.0"
-
-secrets:
-  providers:
-    op:
-      type: 1password
-  collections:
-    application:
-      providerRef: op
-      selector: "<environment-id>"
-      mapToEnv: true
-```
-
-5. Run `rx secrets doctor` for active provider/authentication diagnostics, then `rx secrets preflight` for execution readiness.
-6. In a temporary test command, compare the imported values byte-for-byte; never use production values or paste real output into logs or review comments.
-7. Record the CLI version, exact output shape, concealed-value behavior, and authentication mode tested. Repeat separately for service-account or Connect mode before documenting either mode as supported.
-
-Do not treat existing `op read` service-account or Connect support as evidence that Developer Environments support those authentication modes.
-
-```yaml
-secrets:
-  providers:
-    op:
-      type: 1password
-      auth:
-        serviceAccountTokenEnv: OP_SERVICE_ACCOUNT_TOKEN
-  collections:
-    application:
-      providerRef: op
-      selector: "<environment-id>"
-      mapToEnv: true
-```
-
-The CLI is captured privately, every member is masked, and provider output is never printed.
+See [1Password collection setup](secret-collections.md#1password-developer-environments) and [maintainer verification](secret-collections.md#maintainer-verification-of-1password).
 
 ### Exec collections
 
-The `exec` provider can return a flat JSON object of string members:
-
-```jsonc
-{
-  "secrets": {
-    "collections": {
-      "application": {
-        "provider": "exec",
-        "selector": "secret/my-application",
-        "settings": {
-          "command": "vault",
-          "args": ["kv", "get", "-format=json", "{selector}"],
-          "valuePath": "data.data"
-        },
-        "mapToEnv": true
-      }
-    }
-  }
-}
-```
-
-Nested JSON is supported through `valuePath`. Root objects and selected nested objects must contain only string-valued, uniquely named members. Invalid JSON, non-string values, duplicate names, non-zero exits and malformed paths fail closed.
-
-If you want one secret name to use 1Password locally and env in CI, prefer a runtime-aware provider chain rather than a single global 1Password default.
+See [exec collections](secret-collections.md#exec).
 
 ## Required and optional behavior
+
+The following describes individual secret items. Collection defaults and activation are documented in [secret collections](secret-collections.md#requiredness-fallback-and-precedence).
 
 - Required secrets fail command execution during preflight when unresolved.
 - Optional secrets are warmed for template use when `exposeInTemplates` is true.
@@ -447,6 +335,8 @@ Optional provider settings allow custom command layout:
 ```
 
 ### 1Password auth modes
+
+These modes describe individual `op read` resolution. Developer Environment collection authentication has [separate verified coverage](secret-collections.md#1password-developer-environments).
 
 The provider works with ambient 1Password CLI auth when `op` is already usable in the current environment.
 
@@ -560,4 +450,5 @@ Common 1Password failures the diagnostics can help surface:
 - `op` CLI not installed or not on `PATH`
 - CLI not signed in locally
 - missing service account or Connect auth environment
-- bad selector path such as an invalid `op://...` reference
+- bad selector path such as an invalid `op://...` reference for an individual item
+- invalid Developer Environment ID/name or unsupported collection authentication mode; see [collection diagnostics](secret-collections.md#security-and-diagnostics)

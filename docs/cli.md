@@ -53,7 +53,7 @@ Inspection is not command execution. It can still load config and policy sources
 | `rx restore` | Verify locked policy sources without refreshing |
 | `rx --environment <name> promote <manifest>` | Promote one verified local file artifact; not remote deployment |
 
-See [configuration reference](configuration/README.md), [secrets](configuration/secrets.md) and [environments](configuration/environments.md) for details. `rx config resolved` without provenance is not a guarantee that all sensitive configuration values are redacted; handle results as potentially sensitive.
+See [configuration reference](configuration/README.md), [secrets](configuration/secrets.md), [secret collections](configuration/secret-collections.md) and [environments](configuration/environments.md) for details. `rx config resolved` without provenance is not a guarantee that all sensitive configuration values are redacted; handle results as potentially sensitive.
 
 ## Initialization
 
@@ -107,6 +107,7 @@ Configured options support `--name value` and `--name=value`; declared boolean o
 | Remote policy hash mismatch | Review the changed source; use `rx update` deliberately, then `rx restore` |
 | Version differs from expectation | `rx config explain versioning.provider`, [versioning](configuration/versioning.md) |
 | Tool or credential unavailable | `rx doctor`, `rx check`, provider-specific docs; use secret preflight only when appropriate |
+| Collection member missing or provider unavailable | `rx secrets doctor`, `rx secrets preflight`, [collection diagnostics](configuration/secret-collections.md#security-and-diagnostics) (active diagnostics may contact providers) |
 | Push skipped or blocked | `rx plan --push` when available, inspect push gates and [CI publication outputs](configuration/ci-output-emission.md) |
 | Verified output changed or missing | Recheck the original build evidence and [handoff constraints](guides/verified-handoffs.md); do not bypass verification |
 

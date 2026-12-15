@@ -1215,6 +1215,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         var sourceComparer = GetCollectionSourceComparer(candidate.Provider);
         var sourceComparison = GetCollectionSourceComparison(candidate.Provider);
         var logicalMembers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var logicalSourceNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var selectedMemberCount = 0;
         foreach (var (sourceName, sourceValue) in candidateMembers)
         {
@@ -1293,10 +1294,13 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             if (!logicalMembers.TryAdd(safeName, value))
             {
                 return new(false, candidate.Provider, candidate.Source,
-                    error: $"Collection '{collectionName}' has duplicate logical member '{safeName}'.",
+                    error: logicalSourceNames.TryGetValue(safeName, out var existingSourceName)
+                        ? $"Collection '{collectionName}' has duplicate logical member '{safeName}' from source members '{existingSourceName}' and '{sourceName}'."
+                        : $"Collection '{collectionName}' has duplicate logical member '{safeName}'.",
                     failureKind: SecretCollectionFailureKind.UnsafeMapping,
                     safeDiagnostic: true);
             }
+            logicalSourceNames.TryAdd(safeName, sourceName);
         }
 
         var expectedNames = includes is { Count: > 0 }

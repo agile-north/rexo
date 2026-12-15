@@ -248,9 +248,9 @@ secrets:
       mapToEnv: true
 ```
 
-Use `exclude` to remove names and `stripPrefix: true` to remove a matching prefix after filtering. Include/required semantics require every requested, non-excluded member to exist. Collections are `required: true` by default; set `required: false` for an optional source.
+Use `exclude` to remove names and `stripPrefix: true` to remove a matching prefix after filtering. A route-level `stripPrefix` overrides the collection setting, including when set to `false`. Includes are intersected with the prefix and exclusions; every selected include must exist in a complete candidate. Collections follow `secrets.defaults.required`, defaulting to `true`; set `required: false` for an optional source. Optional collections are imported only as complete provider candidates and are discovered when a required consumer requests a logical member.
 
-Explicit `secrets.items.<name>` entries take precedence over collection members. Collections at the same precedence cannot provide the same logical name; collisions fail instead of selecting a provider by declaration order.
+Explicit `secrets.items.<name>` entries take precedence over collection members, but do not satisfy a collection's own include requirements. Selected execution-environment collections override repository collections; same-priority collections cannot provide the same logical name. Runtime mapping collisions involving a collection fail rather than silently replacing another value.
 
 ### Provider chains
 
@@ -270,7 +270,7 @@ secrets:
       mapToEnv: true
 ```
 
-Fallback is collection-level and atomic: Rexo discards an incomplete candidate rather than combining members from different providers. A collection never implicitly falls back to unrelated ambient environment variables.
+Fallback is collection-level and atomic: Rexo filters, transforms, dereferences supported environment-backed `op://` values, and validates membership before accepting a candidate. An incomplete candidate is discarded rather than combined with another provider. Cancellation, invalid configuration, unsupported capabilities, and unsafe mappings do not trigger fallback. A collection never implicitly falls back to unrelated ambient environment variables.
 
 ### Environment-backed providers
 
@@ -284,7 +284,7 @@ Fallback is collection-level and atomic: Rexo discards an incomplete candidate r
 op environment secret list <environment-id-or-name> --reveal --format=json
 ```
 
-Environment IDs are recommended because names are not unique. Supported authentication is ambient 1Password desktop authentication or `OP_SERVICE_ACCOUNT_TOKEN`/`auth.serviceAccountToken`; configure a service account for headless CI.
+Environment IDs are recommended because names are not unique. Supported authentication is ambient 1Password desktop authentication or `OP_SERVICE_ACCOUNT_TOKEN`/`auth.serviceAccountToken`; configure a service account for headless CI. The [command reference](https://www.1password.dev/cli/reference/management-commands/environment#environment-secret-list) lists this command as available from 2.42.0 and documents the returned name, value, and concealed status; the [Environment management guide](https://www.1password.dev/cli/manage-environments) recommends CLI 2.43.0 or later, so Rexo uses the more conservative minimum. The upstream reference does not include a JSON response example; Rexo validates the documented name/value fields in its parser, but a live Developer Environment response has not been verified in this repository.
 
 ```yaml
 secrets:
@@ -516,6 +516,7 @@ rx secrets preflight
 Behavior:
 
 - Validates configured secret items using the same preflight path as command execution.
+- Actively checks applicable optional collections when explicitly invoked; passive config inspection does not contact secret providers.
 - Reports provider, required/optional status, source, template exposure, and `mapToEnv` metadata.
 - Never prints secret values.
 - Returns non-zero when required secrets are unresolved.

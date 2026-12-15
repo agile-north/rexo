@@ -2,6 +2,20 @@ namespace Rexo.Core.Models;
 
 using System.Text.Json.Serialization;
 
+public enum SecretCollectionFailureKind
+{
+    None,
+    ProviderUnavailable,
+    Authentication,
+    MissingSource,
+    MissingMembers,
+    InvalidMemberValue,
+    MalformedResponse,
+    InvalidConfiguration,
+    UnsupportedCapability,
+    UnsafeMapping,
+}
+
 /// <summary>Provider-specific request for one collection snapshot.</summary>
 public sealed record SecretCollectionRequest(
     string Name,
@@ -30,7 +44,8 @@ public sealed class SecretCollectionResolution
         string? prefix = null,
         bool stripPrefix = false,
         IReadOnlyList<string>? include = null,
-        IReadOnlyList<string>? exclude = null)
+        IReadOnlyList<string>? exclude = null,
+        SecretCollectionFailureKind failureKind = SecretCollectionFailureKind.None)
     {
         Success = success;
         Provider = provider;
@@ -41,6 +56,7 @@ public sealed class SecretCollectionResolution
         StripPrefix = stripPrefix;
         Include = include;
         Exclude = exclude;
+        FailureKind = failureKind;
     }
 
     public bool Success { get; }
@@ -49,6 +65,8 @@ public sealed class SecretCollectionResolution
     [JsonIgnore]
     public IReadOnlyDictionary<string, string>? Members { get; }
     public string? Error { get; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public SecretCollectionFailureKind FailureKind { get; }
     [JsonIgnore]
     public string? Prefix { get; }
     [JsonIgnore]

@@ -333,6 +333,7 @@ public sealed partial class RepoConfigurationLoader
             EnvironmentSpecificSecretCollectionNames = environment.Value.Secrets?.Collections is { } environmentCollections
                 ? new HashSet<string>(environmentCollections.Keys, StringComparer.OrdinalIgnoreCase)
                 : new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            BaseSecrets = config.BaseSecrets ?? config.Secrets,
             BaseRequiredSecretNames = config.BaseRequiredSecretNames ??
                 new HashSet<string>(
                     config.Secrets?.Items?

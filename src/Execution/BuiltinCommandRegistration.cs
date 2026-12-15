@@ -1372,7 +1372,13 @@ public static class BuiltinCommandRegistration
 
         var fileEnvironment = RepositoryEnvironmentFiles.Load(invocation.WorkingDirectory);
         var resolver = new ConfigSecretResolver(config!, fileEnvironment, SecretProviderRegistry.CreateDefault());
-        var preflight = await resolver.PreflightRequiredAsync(cancellationToken);
+        var preflight = await resolver.PreflightRequiredAsync(
+            Array.Empty<string>(),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            Array.Empty<string>(),
+            activateEnvironmentCollections: true,
+            cancellationToken,
+            activateOptionalCollections: true);
 
         var lines = new List<string> { "Secrets doctor:" };
         if (items is { Count: > 0 })
@@ -1419,8 +1425,16 @@ public static class BuiltinCommandRegistration
         {
             foreach (var (name, collection) in collections.OrderBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase))
             {
-                var provider = ResolveCollectionProviderDisplay(collection);
-                lines.Add($"  [COLLECTION] {name}: provider={provider}, required={(collection.Required ?? true ? "yes" : "no")}, templates={(collection.ExposeInTemplates == true ? "yes" : "no")}, mapToEnv={(collection.MapToEnv == true ? "yes" : "no")}");
+                var required = collection.Required ?? config.Secrets?.Defaults?.Required ?? true;
+                var resolved = resolver.CollectionResolutions.TryGetValue(name, out var resolution);
+                var provider = resolved ? resolution!.Provider : ResolveCollectionProviderDisplay(collection);
+                var source = resolved && resolution!.Success ? resolution.Source : "none";
+                var status = !resolved
+                    ? "not-activated"
+                    : resolution!.Success
+                        ? "resolved"
+                        : (required ? "unavailable-required" : "unavailable-optional");
+                lines.Add($"  [{(resolved && resolution!.Success ? "OK" : required && resolved ? "WARN" : "COLLECTION")}] {name}: {status} (provider={provider}, source={source}, required={(required ? "yes" : "no")}, templates={(collection.ExposeInTemplates == true ? "yes" : "no")}, mapToEnv={(collection.MapToEnv == true ? "yes" : "no")})");
             }
         }
 

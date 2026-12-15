@@ -17,7 +17,8 @@ internal sealed class OnePasswordSecretProvider : ISecretProvider, ISecretCollec
     {
         if (string.IsNullOrWhiteSpace(request.Selector))
         {
-            return new(false, Type, "1password", error: "1Password collection resolution requires a selector (Environment ID or name).");
+            return new(false, Type, "1password", error: "1Password collection resolution requires a selector (Environment ID or name).",
+                failureKind: SecretCollectionFailureKind.InvalidConfiguration);
         }
 
         var settings = request.Settings ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -35,23 +36,38 @@ internal sealed class OnePasswordSecretProvider : ISecretProvider, ISecretCollec
             "--format=json",
         };
         var envOverrides = BuildEnvironmentOverrides(request.Auth);
-        var processResult = await SecretProcessRunner.RunAsync(command, args, envOverrides, cancellationToken);
-        if (!processResult.Success)
+        var processResult = await PrivateSecretProcess.RunAsync(command, args, envOverrides, cancellationToken);
+        if (!processResult.Started)
         {
-            if (!string.IsNullOrWhiteSpace(processResult.Error) &&
-                string.Equals(command, DefaultCommand, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(command, DefaultCommand, StringComparison.OrdinalIgnoreCase))
             {
-                return new(false, Type, ResolveSource(envOverrides), error: "1Password CLI 'op' was not found. Install 1Password CLI 2.43.0 or later.");
+                return new(false, Type, ResolveSource(envOverrides), error: "1Password CLI 'op' was not found. Install 1Password CLI 2.43.0 or later.",
+                    failureKind: SecretCollectionFailureKind.ProviderUnavailable);
             }
 
-            var safeSummary = ExtractErrorSummary(processResult.Stderr);
-            return new(false, Type, ResolveSource(envOverrides),
-                error: string.IsNullOrWhiteSpace(safeSummary)
-                    ? $"1Password Environment collection failed with exit code {processResult.ExitCode}."
-                    : $"1Password Environment collection failed: {safeSummary}");
+            return new(false, Type, ResolveSource(envOverrides), error: "1Password Environment collection command could not be started.",
+                failureKind: SecretCollectionFailureKind.ProviderUnavailable);
         }
 
-        return ParseEnvironmentJson(processResult.Stdout, ResolveSource(envOverrides));
+        if (processResult.OutputLimitExceeded)
+        {
+            return new(false, Type, ResolveSource(envOverrides),
+                error: "1Password Environment collection response exceeded the output limit.",
+                failureKind: SecretCollectionFailureKind.MalformedResponse);
+        }
+
+        if (processResult.ExitCode != 0 || processResult.StandardOutput is null)
+        {
+            return new(false, Type, ResolveSource(envOverrides),
+                error: processResult.AuthenticationFailure
+                    ? "1Password Environment collection authentication failed; check sign-in and environment access permissions."
+                    : $"1Password Environment collection failed with exit code {processResult.ExitCode}.",
+                failureKind: processResult.AuthenticationFailure
+                    ? SecretCollectionFailureKind.Authentication
+                    : SecretCollectionFailureKind.ProviderUnavailable);
+        }
+
+        return ParseEnvironmentJson(processResult.StandardOutput, ResolveSource(envOverrides));
     }
 
     internal static SecretCollectionResolution ParseEnvironmentJson(string json, string source)
@@ -62,19 +78,36 @@ internal sealed class OnePasswordSecretProvider : ISecretProvider, ISecretCollec
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Array)
             {
-                return new(false, "1password", source, error: "1Password Environment response must be a JSON array.");
+                return new(false, "1password", source, error: "1Password Environment response must be a JSON array.",
+                    failureKind: SecretCollectionFailureKind.MalformedResponse);
             }
 
             var members = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in root.EnumerateArray())
             {
-                if (item.ValueKind != JsonValueKind.Object ||
-                    !item.TryGetProperty("name", out var nameElement) ||
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    return new(false, "1password", source, error: "1Password Environment response contains an invalid secret.",
+                        failureKind: SecretCollectionFailureKind.MalformedResponse);
+                }
+
+                var properties = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+                foreach (var property in item.EnumerateObject())
+                {
+                    if (!properties.TryAdd(property.Name, property.Value))
+                    {
+                        return new(false, "1password", source, error: "1Password Environment response contains a duplicate property.",
+                            failureKind: SecretCollectionFailureKind.MalformedResponse);
+                    }
+                }
+
+                if (!properties.TryGetValue("name", out var nameElement) ||
                     nameElement.ValueKind != JsonValueKind.String ||
-                    !item.TryGetProperty("value", out var valueElement) ||
+                    !properties.TryGetValue("value", out var valueElement) ||
                     valueElement.ValueKind != JsonValueKind.String)
                 {
-                    return new(false, "1password", source, error: "1Password Environment response contains an invalid secret.");
+                    return new(false, "1password", source, error: "1Password Environment response contains an invalid secret.",
+                        failureKind: SecretCollectionFailureKind.MalformedResponse);
                 }
 
                 var name = nameElement.GetString();
@@ -83,7 +116,8 @@ internal sealed class OnePasswordSecretProvider : ISecretProvider, ISecretCollec
                     value is null ||
                     !members.TryAdd(name, value))
                 {
-                    return new(false, "1password", source, error: "1Password Environment response contains an invalid or duplicate secret name.");
+                    return new(false, "1password", source, error: "1Password Environment response contains an invalid or duplicate secret name.",
+                        failureKind: SecretCollectionFailureKind.MalformedResponse);
                 }
             }
 
@@ -91,7 +125,8 @@ internal sealed class OnePasswordSecretProvider : ISecretProvider, ISecretCollec
         }
         catch (JsonException)
         {
-            return new(false, "1password", source, error: "1Password Environment response is not valid JSON.");
+            return new(false, "1password", source, error: "1Password Environment response is not valid JSON.",
+                failureKind: SecretCollectionFailureKind.MalformedResponse);
         }
     }
 

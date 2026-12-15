@@ -1,5 +1,7 @@
 namespace Rexo.Core.Models;
 
+using System.Text.Json.Serialization;
+
 /// <summary>
 /// Canonical secret request used by providers and resolver pipelines.
 /// </summary>
@@ -32,7 +34,9 @@ public sealed record SecretResolutionMetadata(
     string Source,
     bool Required,
     bool Cached,
-    IReadOnlyList<string>? Mappings = null);
+    IReadOnlyList<string>? Mappings = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Collection = null);
 
 /// <summary>
 /// Cache policy for a secret provider request.

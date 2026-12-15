@@ -432,16 +432,20 @@
         "runtime": {
           "type": "string",
           "description": "Runtime filter for the candidate. Use local, ci, or a CI provider name such as github-actions."
-        },
-        "prefix": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Route-specific collection source name prefix."
-        },
-        "stripPrefix": {
-          "type": "boolean",
-          "description": "Route-specific prefix removal."
-        },
+        }
+      }
+    },
+    "secretCollectionRouteConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "markdownDescription": "One runtime-aware provider candidate for a secret collection.",
+      "properties": {
+        "providerRef": { "type": "string", "description": "Reference to a named provider declared under secrets.providers." },
+        "provider": { "type": "string", "description": "Inline provider type override." },
+        "selector": { "type": "string", "description": "Selector override for this route." },
+        "runtime": { "type": "string", "description": "Runtime filter for the candidate." },
+        "prefix": { "type": "string", "minLength": 1, "description": "Route-specific collection source name prefix." },
+        "stripPrefix": { "type": "boolean", "description": "Route-specific prefix removal." },
         "include": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 },
@@ -452,11 +456,7 @@
           "items": { "type": "string", "minLength": 1 },
           "description": "Route-specific source member exclusion list."
         },
-        "settings": {
-          "type": "object",
-          "additionalProperties": true,
-          "description": "Route-specific provider settings."
-        }
+        "settings": { "type": "object", "additionalProperties": true, "description": "Route-specific provider settings." }
       }
     },
     "secretItemConfig": {
@@ -533,7 +533,7 @@
         "provider": { "type": "string", "description": "Inline provider type. Defaults to the effective provider or env." },
         "providerChain": {
           "type": "array",
-          "items": { "$ref": "#/$defs/secretProviderRouteConfig" },
+          "items": { "$ref": "#/$defs/secretCollectionRouteConfig" },
           "description": "Ordered runtime-aware collection provider routes."
         },
         "selector": { "type": "string", "minLength": 1, "description": "Provider-specific collection identifier." },

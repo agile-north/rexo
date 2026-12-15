@@ -1,6 +1,7 @@
 namespace Rexo.Configuration.Tests;
 
 using Rexo.Configuration;
+using Rexo.Configuration.Models;
 
 [Collection("EnvironmentVariableSensitive")]
 public sealed class RepoConfigurationLoaderSecretsYamlTests
@@ -54,6 +55,55 @@ public sealed class RepoConfigurationLoaderSecretsYamlTests
             }
         }
     }
+
+    [Fact]
+    public void ApplyEnvironmentRetainsRepositoryCollectionsAndReplacesSameNameCollection()
+    {
+        var repositoryCollection = new RepoSecretCollectionConfig
+        {
+            Provider = "env",
+            Prefix = "DEFAULT_",
+            StripPrefix = true,
+        };
+        var environmentCollection = new RepoSecretCollectionConfig
+        {
+            Provider = "env",
+            Prefix = "PROD_",
+            StripPrefix = true,
+        };
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = repositoryCollection,
+                    ["shared"] = new() { Provider = "env", Include = ["SHARED_KEY"] },
+                },
+            },
+            Environments = new Dictionary<string, RepoEnvironmentConfig>
+            {
+                ["production"] = new()
+                {
+                    Secrets = new RepoSecretsConfig
+                    {
+                        Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                        {
+                            ["application"] = environmentCollection,
+                        },
+                    },
+                },
+            },
+        };
+
+        var applied = RepoConfigurationLoader.ApplyEnvironment(config, "production");
+
+        Assert.Same(repositoryCollection, applied.BaseSecrets!.Collections!["application"]);
+        Assert.Same(environmentCollection, applied.Secrets!.Collections!["application"]);
+        Assert.True(applied.EnvironmentSpecificSecretCollectionNames!.Contains("application"));
+        Assert.False(applied.EnvironmentSpecificSecretCollectionNames.Contains("shared"));
+    }
+
     [Fact]
     public async Task LoadAsyncParsesYamlSecretsContract()
     {

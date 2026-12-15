@@ -15,7 +15,8 @@ internal sealed class ExecSecretProvider : ISecretProvider, ISecretCollectionPro
         var settings = request.Settings ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (!settings.TryGetValue("command", out var command) || string.IsNullOrWhiteSpace(command))
         {
-            return new(false, Type, Type, error: "Exec collection provider requires settings.command.");
+            return new(false, Type, Type, error: "Exec collection provider requires settings.command.",
+                failureKind: SecretCollectionFailureKind.InvalidConfiguration);
         }
 
         settings.TryGetValue("args", out var rawArgs);
@@ -34,14 +35,27 @@ internal sealed class ExecSecretProvider : ISecretProvider, ISecretCollectionPro
             args.Add(request.Selector);
         }
 
-        var output = await PrivateSecretProcess.RunAsync(command, args, cancellationToken);
-        if (output is null)
+        var processResult = await PrivateSecretProcess.RunAsync(command, args, null, cancellationToken);
+        if (!processResult.Started)
         {
-            return new(false, Type, Type, error: "Exec collection command failed, could not be started, or exceeded the output limit.");
+            return new(false, Type, Type, error: "Exec collection command could not be started.",
+                failureKind: SecretCollectionFailureKind.ProviderUnavailable);
+        }
+
+        if (processResult.OutputLimitExceeded)
+        {
+            return new(false, Type, Type, error: "Exec collection command exceeded the output limit.",
+                failureKind: SecretCollectionFailureKind.MalformedResponse);
+        }
+
+        if (processResult.ExitCode != 0 || processResult.StandardOutput is null)
+        {
+            return new(false, Type, Type, error: $"Exec collection command failed with exit code {processResult.ExitCode}.",
+                failureKind: SecretCollectionFailureKind.ProviderUnavailable);
         }
 
         settings.TryGetValue("valuePath", out var valuePath);
-        return ParseCollection(output, valuePath);
+        return ParseCollection(processResult.StandardOutput, valuePath);
     }
 
     internal static SecretCollectionResolution ParseCollection(string json, string? path)
@@ -49,6 +63,12 @@ internal sealed class ExecSecretProvider : ISecretProvider, ISecretCollectionPro
         try
         {
             using var doc = JsonDocument.Parse(json);
+            if (ContainsDuplicateProperties(doc.RootElement))
+            {
+                return new(false, "exec", "exec", error: "Exec collection response contains duplicate JSON properties.",
+                    failureKind: SecretCollectionFailureKind.MalformedResponse);
+            }
+
             var element = doc.RootElement;
             if (!string.IsNullOrWhiteSpace(path))
             {
@@ -56,14 +76,17 @@ internal sealed class ExecSecretProvider : ISecretProvider, ISecretCollectionPro
                 {
                     if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(segment, out element))
                     {
-                        return new(false, "exec", "exec", error: "Exec collection valuePath does not identify an object.");
+                        return new(false, "exec", "exec", error: "Exec collection valuePath does not identify an object.",
+                            failureKind: SecretCollectionFailureKind.InvalidConfiguration);
                     }
                 }
+
             }
 
             if (element.ValueKind != JsonValueKind.Object)
             {
-                return new(false, "exec", "exec", error: "Exec collection response must be an object of strings.");
+                return new(false, "exec", "exec", error: "Exec collection response must be an object of strings.",
+                    failureKind: SecretCollectionFailureKind.MalformedResponse);
             }
 
             var members = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -73,7 +96,8 @@ internal sealed class ExecSecretProvider : ISecretProvider, ISecretCollectionPro
                     property.Value.ValueKind != JsonValueKind.String ||
                     !members.TryAdd(property.Name, property.Value.GetString()!))
                 {
-                    return new(false, "exec", "exec", error: "Exec collection response contains an invalid or duplicate member.");
+                    return new(false, "exec", "exec", error: "Exec collection response contains an invalid or duplicate member.",
+                        failureKind: SecretCollectionFailureKind.MalformedResponse);
                 }
             }
 
@@ -81,8 +105,30 @@ internal sealed class ExecSecretProvider : ISecretProvider, ISecretCollectionPro
         }
         catch (JsonException)
         {
-            return new(false, "exec", "exec", error: "Exec collection response is not valid JSON.");
+            return new(false, "exec", "exec", error: "Exec collection response is not valid JSON.",
+                failureKind: SecretCollectionFailureKind.MalformedResponse);
         }
+    }
+
+    private static bool ContainsDuplicateProperties(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in element.EnumerateObject())
+            {
+                if (!names.Add(property.Name) || ContainsDuplicateProperties(property.Value))
+                {
+                    return true;
+                }
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            return element.EnumerateArray().Any(ContainsDuplicateProperties);
+        }
+
+        return false;
     }
 
     public async Task<SecretResolution> ResolveAsync(SecretRequest request, CancellationToken cancellationToken)

@@ -58,6 +58,9 @@ public sealed record RepoConfig(
     [JsonIgnore]
     public IReadOnlySet<string>? EnvironmentSpecificSecretCollectionNames { get; init; }
 
+    [JsonIgnore]
+    public RepoSecretsConfig? BaseSecrets { get; init; }
+
     /// <summary>Declares runtime capability requirements and contract compatibility expectations.</summary>
     public RepoCapabilityConfig? Capabilities { get; init; }
 
@@ -472,7 +475,7 @@ public sealed record RepoSecretCollectionConfig
 {
     public string? ProviderRef { get; init; }
     public string? Provider { get; init; }
-    public IReadOnlyList<RepoSecretProviderRouteConfig>? ProviderChain { get; init; }
+    public IReadOnlyList<RepoSecretCollectionRouteConfig>? ProviderChain { get; init; }
     public string? Selector { get; init; }
     public string? Prefix { get; init; }
     public bool? StripPrefix { get; init; }
@@ -482,6 +485,19 @@ public sealed record RepoSecretCollectionConfig
     public bool? MapToEnv { get; init; }
     public bool? ExposeInTemplates { get; init; }
     public bool? StopOnFirstError { get; init; }
+    public Dictionary<string, JsonElement>? Settings { get; init; }
+}
+
+public sealed record RepoSecretCollectionRouteConfig
+{
+    public string? ProviderRef { get; init; }
+    public string? Provider { get; init; }
+    public string? Selector { get; init; }
+    public string? Runtime { get; init; }
+    public string? Prefix { get; init; }
+    public bool? StripPrefix { get; init; }
+    public IReadOnlyList<string>? Include { get; init; }
+    public IReadOnlyList<string>? Exclude { get; init; }
     public Dictionary<string, JsonElement>? Settings { get; init; }
 }
 
@@ -580,11 +596,6 @@ public sealed record RepoSecretProviderRouteConfig
     /// <summary>Runtime filter for the candidate. Use <c>ci</c>, <c>local</c>, or a CI provider name such as <c>github-actions</c>.</summary>
     public string? Runtime { get; init; }
 
-    public string? Prefix { get; init; }
-    public bool? StripPrefix { get; init; }
-    public IReadOnlyList<string>? Include { get; init; }
-    public IReadOnlyList<string>? Exclude { get; init; }
-    public Dictionary<string, JsonElement>? Settings { get; init; }
 }
 
 public sealed record RepoSecretCacheConfig

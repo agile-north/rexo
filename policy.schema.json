@@ -914,7 +914,18 @@
         "runtime": {
           "type": "string",
           "description": "Runtime filter for the candidate. Use local, ci, or a CI provider name such as github-actions."
-        },
+        }
+      }
+    },
+    "secretCollectionRouteConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "markdownDescription": "One runtime-aware provider candidate for a secret collection.",
+      "properties": {
+        "providerRef": { "type": "string" },
+        "provider": { "type": "string" },
+        "selector": { "type": "string" },
+        "runtime": { "type": "string" },
         "prefix": { "type": "string", "minLength": 1 },
         "stripPrefix": { "type": "boolean" },
         "include": { "type": "array", "items": { "type": "string", "minLength": 1 } },
@@ -995,7 +1006,7 @@
         "provider": { "type": "string" },
         "providerChain": {
           "type": "array",
-          "items": { "$ref": "#/$defs/secretProviderRouteConfig" }
+          "items": { "$ref": "#/$defs/secretCollectionRouteConfig" }
         },
         "selector": { "type": "string", "minLength": 1 },
         "prefix": { "type": "string", "minLength": 1 },

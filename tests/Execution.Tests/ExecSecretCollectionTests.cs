@@ -32,6 +32,7 @@ public sealed class ExecSecretCollectionTests
     [Theory]
     [InlineData("{\"A\":\"sensitive\",", null)]
     [InlineData("{\"A\":\"sensitive\",\"a\":\"other\"}", null)]
+    [InlineData("{\"A\":\"sensitive\",\"nested\":{\"key\":\"one\",\"key\":\"two\"}}", null)]
     [InlineData("{\"A\":\"sensitive\",\"B\":{}}", null)]
     [InlineData("{\"A\":\"sensitive\"}", "missing")]
     [InlineData("[\"sensitive\"]", null)]

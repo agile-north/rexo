@@ -227,6 +227,9 @@ when you need to verify that required secret providers can currently resolve the
 
 Secret collections are declared under `secrets.collections`. They supplement `secrets.items`,
 share the flat `{{secrets.NAME}}` namespace, and default to no template exposure and no runtime
-environment mapping. Environment-backed collections require `prefix` or `include`. Collection
-fallback is provider-chain-level and atomic; explicit `secrets.items` entries override collection
-members. 1Password collection resolution requires CLI 2.43.0 or later.
+environment mapping. Collection requiredness follows `secrets.defaults.required`, defaulting to
+true; optional collections are activated when a required consumer requests a possible member.
+Environment-backed collections require `prefix` or `include`. Collection fallback is
+provider-chain-level and atomic; explicit `secrets.items` entries override collection members, and
+selected execution-environment collections override repository collections. 1Password collection
+resolution requires CLI 2.43.0 or later.

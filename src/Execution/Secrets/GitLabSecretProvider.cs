@@ -16,8 +16,23 @@ internal sealed class GitLabSecretProvider : ISecretProvider, ISecretCollectionP
 
     public Task<SecretCollectionResolution> ResolveCollectionAsync(
         SecretCollectionRequest request,
-        CancellationToken cancellationToken) =>
-        new EnvironmentSecretCollectionProvider(Type).ResolveCollectionAsync(request, cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        if (request.Settings is { Count: > 0 } settings &&
+            settings.TryGetValue("mode", out var mode) &&
+            !string.IsNullOrWhiteSpace(mode) &&
+            !string.Equals(mode, "env", StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.FromResult(new SecretCollectionResolution(
+                false,
+                Type,
+                "gitlab",
+                error: $"GitLab collection mode '{mode}' is unsupported. Use mode env.",
+                failureKind: SecretCollectionFailureKind.UnsupportedCapability));
+        }
+
+        return new EnvironmentSecretCollectionProvider(Type).ResolveCollectionAsync(request, cancellationToken);
+    }
 
     public async Task<SecretResolution> ResolveAsync(SecretRequest request, CancellationToken cancellationToken)
     {

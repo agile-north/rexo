@@ -83,6 +83,16 @@ public sealed class TemplateRendererTests
     }
 
     [Fact]
+    public void RenderExposesStandaloneAnsibleThroughExistingCiNamespace()
+    {
+        var renderer = new TemplateRenderer();
+        var context = MakeContext() with { IsCi = false, CiProvider = "ansible" };
+
+        Assert.Equal("ansible", renderer.Render("{{ci.provider}}", context));
+        Assert.Equal("false", renderer.Render("{{ci.isCi}}", context));
+    }
+
+    [Fact]
     public void RenderAppliesSlugFilter()
     {
         var renderer = new TemplateRenderer();

@@ -273,6 +273,10 @@ public static class BuiltinCommandRegistration
         {
             checks.Add(("ci", true, $"Running in CI ({ciInfo.Provider})"));
         }
+        else if (ciInfo.Provider is not null)
+        {
+            checks.Add(("automation", true, $"Running under {ciInfo.Provider} (not CI)"));
+        }
 
         var allPassed = checks.All(c => c.Passed);
         var lines = checks.Select(c => $"  [{(c.Passed ? "OK" : "FAIL")}] {c.Name}: {c.Detail ?? "ok"}");

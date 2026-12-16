@@ -451,7 +451,7 @@ public sealed class PushGateTests
     /// <summary>Clears CI environment variables for the duration of a test, then restores them.</summary>
     private sealed class CiEnvironmentScope : IDisposable
     {
-        private static readonly string[] CiVars = ["GITHUB_ACTIONS", "TF_BUILD", "GITLAB_CI", "BITBUCKET_BUILD_NUMBER", "CI"];
+        private static readonly string[] CiVars = ["GITHUB_ACTIONS", "TF_BUILD", "GITLAB_CI", "BITBUCKET_BUILD_NUMBER", "CI", "REXO_AUTOMATION_CONTEXT"];
         private readonly Dictionary<string, string?> _saved = new(StringComparer.Ordinal);
 
         public CiEnvironmentScope()

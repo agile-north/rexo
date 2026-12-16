@@ -70,7 +70,7 @@ Collections can be declared under repository or policy `secrets.collections`, or
 
 Specify at most one of `provider`, `providerRef` and `providerChain`. If none is specified, Rexo uses the applicable `secrets.defaults.providerChain`, then `secrets.defaults.provider`, then `env`. The collection does not inherit individual-secret selectors from the default chain. Individual-secret `cache`, `mapToEnvs`, `env` and `fallbackToEnvironment` are not collection properties. Collection results are execution-scoped snapshots, not individual cache entries.
 
-Each `providerChain` route requires exactly one of `provider` and `providerRef`. Routes support `selector`, `runtime`, `prefix`, `stripPrefix`, `include`, `exclude` and `settings` overrides. Runtime values are `any` (default), `local`, `ci`, `unknown`, `github-actions`, `azure-devops`, `gitlab-ci` and `bitbucket-pipelines`. Runtime selectors do not imply the existence of a matching secret provider. Settings merge from named provider to collection to route; route filters replace their collection counterparts, including an explicit `stripPrefix: false`.
+Each `providerChain` route requires exactly one of `provider` and `providerRef`. Routes support `selector`, `runtime`, `prefix`, `stripPrefix`, `include`, `exclude` and `settings` overrides. Runtime values are `any` (default), `local`, `ci`, `unknown`, `github-actions`, `azure-devops`, `gitlab-ci`, `bitbucket-pipelines`, `awx` and `ansible`. `ci` includes AWX, while `local` includes standalone Ansible. Exact `awx` and `ansible` selectors match only their explicitly selected contexts. Runtime identity does not imply the existence of a matching secret provider; provider identity and runtime selector are independent. Exact and broad routes may both apply, with declared provider-chain order authoritative. Settings merge from named provider to collection to route; route filters replace their collection counterparts, including an explicit `stripPrefix: false`.
 
 ## Provider capabilities
 
@@ -83,10 +83,12 @@ Each `providerChain` route requires exactly one of `provider` and `providerRef`.
 | `azure-devops` | Yes | Yes | Variables explicitly provided to the process or environment files; filter required. |
 | `gitlab-ci` | Yes | Yes | Variables explicitly provided to the process or environment files; filter required. |
 | `gitlab` (env mode) | Yes | Yes | Same environment-backed behavior; filter required. |
+| `awx` | Yes | Yes | Values explicitly supplied to the process or file environment; filter required. |
+| `ansible` | Yes | Yes | Values explicitly supplied to the process or file environment; filter required. |
 | `gitlab` (variables API) | Yes | No | Use individual secrets or an explicit supported collection provider. |
 | `gitlab` (vault mode) | Yes | No | Use individual secrets or an explicit supported collection provider. |
 
-CI aliases do not enumerate a CI service's remote secret store. The workflow must explicitly expose the needed variables to the Rexo process. A provider that supports single-secret resolution does not necessarily support collection resolution.
+CI and automation aliases do not enumerate a remote credential store. The workflow must explicitly expose the needed variables to the Rexo process. A provider that supports single-secret resolution does not necessarily support collection resolution. See the [AWX and Ansible integration guide](../integrations/ansible.md) for context activation and credential injection.
 
 ## Provider examples
 

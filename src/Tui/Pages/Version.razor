@@ -86,7 +86,7 @@
         toolVersionLine = versionResult.Message ?? "Version unavailable";
 
         var ci = CiDetector.Detect();
-        runtimeLine = ci.IsCi ? $"runtime: {ci.Provider ?? "ci"}" : "runtime: local";
+        runtimeLine = $"runtime: {ci.Provider ?? (ci.IsCi ? "ci" : "local")}";
 
         var git = await GitDetector.DetectAsync(TuiRuntimeContext.WorkingDirectory, CancellationToken.None);
         branchLine = $"branch: {git.Branch ?? "unknown"} | sha: {git.ShortSha ?? "unknown"}";

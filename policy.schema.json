@@ -838,7 +838,7 @@
       "properties": {
         "provider": {
           "type": "string",
-          "description": "Default secret provider type (for example env, 1password, exec)."
+          "description": "Default secret provider type (for example env, 1password, exec, awx, or ansible). awx and ansible are environment-backed aliases."
         },
         "providerChain": {
           "type": "array",
@@ -871,7 +871,7 @@
       "properties": {
         "type": {
           "type": "string",
-          "description": "Provider type implementation key."
+          "description": "Provider type implementation key. awx and ansible are environment-backed aliases."
         },
         "auth": {
           "type": "object",
@@ -893,7 +893,7 @@
     "secretProviderRouteConfig": {
       "type": "object",
       "additionalProperties": false,
-      "markdownDescription": "One candidate in a secret provider chain. `runtime` can be `local`, `ci`, or a CI provider name; `selector` and `env` can be overridden per route.",
+      "markdownDescription": "One candidate in a secret provider chain. `runtime` selects an execution context and is independent of the provider; `selector` and `env` can be overridden per route.",
       "properties": {
         "providerRef": {
           "type": "string",
@@ -901,7 +901,7 @@
         },
         "provider": {
           "type": "string",
-          "description": "Inline provider type override."
+          "description": "Inline provider type override. awx and ansible read explicitly supplied environment values."
         },
         "selector": {
           "type": "string",
@@ -913,15 +913,15 @@
         },
         "runtime": {
           "type": "string",
-          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines"],
-          "description": "Runtime filter for the candidate."
+          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines", "awx", "ansible"],
+          "description": "Runtime identity filter for this route. For example, awx or ansible selects an explicitly established execution context; this does not choose the secret provider."
         }
       }
     },
     "secretCollectionRouteConfig": {
       "type": "object",
       "additionalProperties": false,
-      "markdownDescription": "One runtime-aware provider candidate for a secret collection.",
+      "markdownDescription": "One runtime-aware provider candidate for a secret collection. Runtime identity and provider identity are independent.",
       "anyOf": [
         { "required": ["provider"] },
         { "required": ["providerRef"] }
@@ -929,11 +929,12 @@
       "not": { "required": ["provider", "providerRef"] },
       "properties": {
         "providerRef": { "type": "string" },
-        "provider": { "type": "string" },
+        "provider": { "type": "string", "description": "Inline provider type override. awx and ansible read explicitly supplied environment values." },
         "selector": { "type": "string" },
         "runtime": {
           "type": "string",
-          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines"]
+          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines", "awx", "ansible"],
+          "description": "Runtime identity filter; it does not choose the secret provider."
         },
         "prefix": { "type": "string", "minLength": 1 },
         "stripPrefix": { "type": "boolean" },
@@ -953,7 +954,7 @@
         },
         "provider": {
           "type": "string",
-          "description": "Inline provider type override."
+          "description": "Inline provider type override. awx and ansible read explicitly supplied environment values."
         },
         "providerChain": {
           "type": "array",

@@ -53,7 +53,7 @@ Inspection is not command execution. It can still load config and policy sources
 | `rx restore` | Verify locked policy sources without refreshing |
 | `rx --environment <name> promote <manifest>` | Promote one verified local file artifact; not remote deployment |
 
-See [configuration reference](configuration/README.md), [secrets](configuration/secrets.md), [secret collections](configuration/secret-collections.md) and [environments](configuration/environments.md) for details. `rx config resolved` without provenance is not a guarantee that all sensitive configuration values are redacted; handle results as potentially sensitive.
+See [configuration reference](configuration/README.md), [secrets](configuration/secrets.md), [secret collections](configuration/secret-collections.md), [environments](configuration/environments.md), and the [AWX and Ansible integration guide](integrations/ansible.md) for details. `rx config resolved` without provenance is not a guarantee that all sensitive configuration values are redacted; handle results as potentially sensitive.
 
 ## Initialization
 

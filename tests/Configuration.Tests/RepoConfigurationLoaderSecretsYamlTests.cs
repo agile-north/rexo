@@ -324,4 +324,106 @@ public sealed class RepoConfigurationLoaderSecretsYamlTests
             }
         }
     }
+
+    [Fact]
+    public async Task LoadAsyncAcceptsAwxAndAnsibleProviderRuntimeSelectors()
+    {
+        var originalOverlay = Environment.GetEnvironmentVariable("REXO_OVERLAY");
+        Environment.SetEnvironmentVariable("REXO_OVERLAY", null);
+
+        var dir = Path.Join(Path.GetTempPath(), $"rexo-yaml-automation-secrets-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        var configPath = Path.Join(dir, "rexo.yml");
+
+        await File.WriteAllTextAsync(
+            configPath,
+            """
+                $schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
+                schemaVersion: "1.0"
+                name: yaml-automation-secrets
+                commands:
+                  run:
+                    description: Run
+                    steps:
+                      - run: echo hi
+                secrets:
+                  defaults:
+                    providerChain:
+                      - provider: awx
+                        runtime: awx
+                      - provider: ansible
+                        runtime: ansible
+                  collections:
+                    application:
+                      providerChain:
+                        - provider: awx
+                          runtime: awx
+                          prefix: APP_
+                        - provider: ansible
+                          runtime: ansible
+                          include:
+                            - API_KEY
+                """);
+
+        try
+        {
+            var config = await RepoConfigurationLoader.LoadAsync(configPath, CancellationToken.None);
+
+            Assert.NotNull(config.Secrets?.Defaults?.ProviderChain);
+            Assert.Equal("awx", config.Secrets.Defaults.ProviderChain[0].Provider);
+            Assert.Equal("awx", config.Secrets.Defaults.ProviderChain[0].Runtime);
+            Assert.Equal("ansible", config.Secrets.Defaults.ProviderChain[1].Provider);
+            Assert.Equal("ansible", config.Secrets.Defaults.ProviderChain[1].Runtime);
+            Assert.Equal("awx", config.Secrets.Collections!["application"].ProviderChain![0].Provider);
+            Assert.Equal("ansible", config.Secrets.Collections["application"].ProviderChain![1].Runtime);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("REXO_OVERLAY", originalOverlay);
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task LoadPolicyAsyncAcceptsAwxAndAnsibleProviderRuntimeSelectors()
+    {
+        var dir = Path.Join(Path.GetTempPath(), $"rexo-policy-automation-secrets-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        var policyPath = Path.Join(dir, "policy.yaml");
+
+        await File.WriteAllTextAsync(
+            policyPath,
+            """
+                $schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/policy.schema.json
+                schemaVersion: "1.0"
+                name: automation-secrets-policy
+                secrets:
+                  defaults:
+                    providerChain:
+                      - provider: awx
+                        runtime: awx
+                      - provider: ansible
+                        runtime: ansible
+                """);
+
+        try
+        {
+            var policy = await RepoConfigurationLoader.LoadPolicyAsync(policyPath, CancellationToken.None);
+
+            Assert.NotNull(policy?.Secrets?.Defaults?.ProviderChain);
+            var routes = policy!.Secrets!.Defaults!.ProviderChain!;
+            Assert.Equal("awx", routes[0].Runtime);
+            Assert.Equal("ansible", routes[1].Runtime);
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+    }
 }

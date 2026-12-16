@@ -26,6 +26,13 @@ public sealed class SourceBranchResolverTests
         "BUILD_SOURCEBRANCH",
         "BUILD_REASON",
         "CI",
+        "REXO_AUTOMATION_CONTEXT",
+        "REXO_AUTOMATION_JOB_ID",
+        "REXO_AUTOMATION_RUN_NUMBER",
+        "REXO_AUTOMATION_JOB_NAME",
+        "REXO_AUTOMATION_WORKFLOW_NAME",
+        "REXO_AUTOMATION_ACTOR",
+        "REXO_AUTOMATION_JOB_URL",
     ];
 
     [Fact]
@@ -100,6 +107,30 @@ public sealed class SourceBranchResolverTests
             Environment.SetEnvironmentVariable("GITLAB_CI", "true");
             Environment.SetEnvironmentVariable("CI_COMMIT_REF_NAME", "v1.2.3");
             Environment.SetEnvironmentVariable("CI_COMMIT_TAG", "v1.2.3");
+
+            var result = await SourceBranchResolver.ResolveAsync(
+                CreateConfig(),
+                explicitSourceBranch: null,
+                Path.GetTempPath(),
+                CancellationToken.None);
+
+            Assert.Null(result.Branch);
+            Assert.Equal("unresolved", result.Source);
+        }
+        finally
+        {
+            RestoreEnvironment(originals);
+        }
+    }
+
+    [Fact]
+    public async Task ResolveDoesNotTrustLocalGitBranchForAwxContext()
+    {
+        var originals = CaptureEnvironment();
+        try
+        {
+            ClearEnvironment();
+            Environment.SetEnvironmentVariable("REXO_AUTOMATION_CONTEXT", "awx");
 
             var result = await SourceBranchResolver.ResolveAsync(
                 CreateConfig(),

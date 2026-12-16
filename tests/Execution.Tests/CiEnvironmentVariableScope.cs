@@ -37,5 +37,12 @@ internal sealed class CiEnvironmentVariableScope : IDisposable
             "CI_REGISTRY_PASSWORD",
             "CI_JOB_TOKEN",
             "TF_BUILD",
-            "BITBUCKET_BUILD_NUMBER");
+            "BITBUCKET_BUILD_NUMBER",
+            "REXO_AUTOMATION_CONTEXT",
+            "REXO_AUTOMATION_JOB_ID",
+            "REXO_AUTOMATION_RUN_NUMBER",
+            "REXO_AUTOMATION_JOB_NAME",
+            "REXO_AUTOMATION_WORKFLOW_NAME",
+            "REXO_AUTOMATION_ACTOR",
+            "REXO_AUTOMATION_JOB_URL");
 }

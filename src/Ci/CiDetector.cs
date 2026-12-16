@@ -4,6 +4,8 @@ using Rexo.Core.Models;
 
 public static class CiDetector
 {
+    private const int MaxAutomationMetadataLength = 4096;
+
     public static CiInfo Detect()
     {
         // GitHub Actions
@@ -123,6 +125,15 @@ public static class CiDetector
             };
         }
 
+        var automationContext = Environment.GetEnvironmentVariable("REXO_AUTOMATION_CONTEXT");
+        var normalizedAutomationContext = string.IsNullOrWhiteSpace(automationContext)
+            ? null
+            : automationContext.Trim();
+        if (string.Equals(normalizedAutomationContext, "awx", StringComparison.OrdinalIgnoreCase))
+        {
+            return CreateAutomationCiInfo("awx", isCi: true);
+        }
+
         // Generic CI
         if (Environment.GetEnvironmentVariable("CI") == "true")
         {
@@ -134,11 +145,72 @@ public static class CiDetector
                 IsPullRequest: false);
         }
 
+        if (string.Equals(normalizedAutomationContext, "ansible", StringComparison.OrdinalIgnoreCase))
+        {
+            return CreateAutomationCiInfo("ansible", isCi: false);
+        }
+
         return new CiInfo(
             IsCi: false,
             Provider: null,
             BuildId: null,
             Branch: null,
             IsPullRequest: false);
+    }
+
+    private static CiInfo CreateAutomationCiInfo(string provider, bool isCi)
+    {
+        var buildId = ReadAutomationMetadata("REXO_AUTOMATION_JOB_ID");
+        var jobName = ReadAutomationMetadata("REXO_AUTOMATION_JOB_NAME");
+
+        return new CiInfo(
+            IsCi: isCi,
+            Provider: provider,
+            BuildId: buildId,
+            Branch: null,
+            IsPullRequest: false)
+        {
+            RunNumber = ReadAutomationMetadata("REXO_AUTOMATION_RUN_NUMBER")
+                ?? (isCi ? buildId : null),
+            WorkflowName = ReadAutomationMetadata("REXO_AUTOMATION_WORKFLOW_NAME") ?? jobName,
+            JobName = jobName,
+            Actor = ReadAutomationMetadata("REXO_AUTOMATION_ACTOR"),
+            BuildUrl = ReadAutomationJobUrl(),
+        };
+    }
+
+    private static string? ReadAutomationMetadata(string variableName)
+    {
+        var value = Environment.GetEnvironmentVariable(variableName);
+        if (string.IsNullOrWhiteSpace(value) || value.Length > MaxAutomationMetadataLength)
+        {
+            return null;
+        }
+
+        foreach (var character in value)
+        {
+            if (char.IsControl(character) || character is '\u0085' or '\u2028' or '\u2029')
+            {
+                return null;
+            }
+        }
+
+        return value;
+    }
+
+    private static string? ReadAutomationJobUrl()
+    {
+        var value = ReadAutomationMetadata("REXO_AUTOMATION_JOB_URL");
+        if (value is null ||
+            value.Contains('?') ||
+            !Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
+            uri.UserInfo.Length > 0 ||
+            !(string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+              string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        return value;
     }
 }

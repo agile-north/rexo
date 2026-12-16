@@ -5,6 +5,10 @@ that opt into them with `usesEnvironment: true`. They are selected explicitly wi
 `REXO_ENVIRONMENT`, or automatically from a safe source-branch match. Branch-based
 selection is a convenience, not an authorization boundary.
 
+AWX and standalone Ansible context do not select an environment. AWX is classified as CI, so the
+existing CI source-branch rules apply; explicitly supply the source branch when needed. See the
+[AWX and Ansible integration guide](../integrations/ansible.md) for the process metadata contract.
+
 ```yaml
 environmentSelection:
   sourceBranch:

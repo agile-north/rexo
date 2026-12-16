@@ -20,6 +20,7 @@ single config file and run identically locally and in CI.
 - **CLI reference and command resolution**: https://github.com/agile-north/rexo/blob/release/next/docs/cli.md
 - **Full configuration reference**: https://github.com/agile-north/rexo/blob/release/next/docs/configuration/README.md
 - **Secret collections**: https://github.com/agile-north/rexo/blob/main/docs/configuration/secret-collections.md
+- **AWX and Ansible integration**: https://github.com/agile-north/rexo/blob/main/docs/integrations/ansible.md
 - **Rexo schema** (all valid config fields with types): https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
 - **Policy schema** (all valid policy fields with types): https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/policy.schema.json
 - **Architecture overview**: https://github.com/agile-north/rexo/blob/release/next/docs/ARCHITECTURE.md
@@ -251,3 +252,20 @@ This fragment maps source `APP_API_KEY` to logical/runtime `API_KEY`. Mapping an
 For 1Password use `provider: 1password` and `selector: "<environment-id>"` with CLI 2.43.0 or later. Local authenticated retrieval and the response shape were live-verified. Service-account and Connect modes, non-concealed values, actual multiline/leading/trailing whitespace, and direct template rendering remain separately unverified.
 
 See the [canonical collection reference](https://github.com/agile-north/rexo/blob/main/docs/configuration/secret-collections.md) for supported providers, complete configuration options, consumer examples, execution scope and security. Do not invent collection fields or assume single-secret provider support implies collection support.
+
+### AWX and Ansible
+
+- Establish context explicitly in the process environment: `REXO_AUTOMATION_CONTEXT=awx` or
+  `REXO_AUTOMATION_CONTEXT=ansible`. AWX is CI; standalone Ansible is non-CI. Existing named CI
+  providers take precedence, and generic CI remains CI when an Ansible marker is present.
+- Runtime selectors include `awx` and `ansible`; `ci` includes AWX and `local` includes standalone
+  Ansible. Provider identity is independent: `provider: awx` or `provider: ansible` reads
+  explicitly supplied environment values and does not require the matching context marker.
+- Environment-backed secret collections require a prefix or explicit include list. Never import
+  the entire ambient environment.
+- Keep Git branch metadata, `REXO_SOURCE_BRANCH`, and `REXO_ENVIRONMENT` independent. AWX project
+  or inventory metadata does not select a source branch or deployment environment.
+- Use the existing `--json-file` result and run-manifest sidecar. AWX workflow artifacts require
+  playbook-owned `set_stats`; generic stdout emission is not workflow artifact propagation.
+- There is no AWX API, credential enumeration, Ansible Vault decryption, or automatic secret
+  provider selection. Follow the [canonical integration guide](https://github.com/agile-north/rexo/blob/main/docs/integrations/ansible.md) rather than inventing configuration fields.

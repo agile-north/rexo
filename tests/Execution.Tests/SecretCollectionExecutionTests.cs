@@ -51,8 +51,11 @@ public sealed class SecretCollectionExecutionTests
         }
     }
 
-    [Fact]
-    public async Task EnvironmentCollectionRejectsUnrestrictedAmbientImport()
+    [Theory]
+    [InlineData("env")]
+    [InlineData("awx")]
+    [InlineData("ansible")]
+    public async Task EnvironmentCollectionRejectsUnrestrictedAmbientImport(string provider)
     {
         var config = new RepoConfig("collections", [], [])
         {
@@ -60,7 +63,7 @@ public sealed class SecretCollectionExecutionTests
             {
                 Collections = new Dictionary<string, RepoSecretCollectionConfig>(StringComparer.OrdinalIgnoreCase)
                 {
-                    ["everything"] = new() { Provider = "env", Required = false },
+                    ["everything"] = new() { Provider = provider, Required = false },
                 },
             },
         };
@@ -73,6 +76,188 @@ public sealed class SecretCollectionExecutionTests
 
         Assert.False(preflight.Success);
         Assert.Contains(preflight.Errors, error => error.Message.Contains("prefix or include list", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("awx", true)]
+    [InlineData("ansible", false)]
+    public async Task AutomationProviderAliasesResolveIndividualSecretsAndCollections(
+        string provider,
+        bool isCi)
+    {
+        const string itemEnvironmentName = "REXO_TEST_AUTOMATION_ITEM";
+        const string collectionPrefix = "REXO_TEST_AUTOMATION_COLLECTION_";
+        const string collectionEnvironmentName = collectionPrefix + "API_KEY";
+        const string syntheticValue = "synthetic-automation-secret";
+        var originalItemValue = Environment.GetEnvironmentVariable(itemEnvironmentName);
+        var originalCollectionValue = Environment.GetEnvironmentVariable(collectionEnvironmentName);
+        using var environment = CiEnvironmentVariableScope.CreateIsolatedCiScope();
+        Environment.SetEnvironmentVariable(itemEnvironmentName, syntheticValue);
+        Environment.SetEnvironmentVariable(collectionEnvironmentName, syntheticValue);
+
+        try
+        {
+            var config = new RepoConfig("collections", [], [])
+            {
+                Secrets = new RepoSecretsConfig
+                {
+                    Providers = new Dictionary<string, RepoSecretProviderConfig>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["automation"] = new() { Type = provider },
+                    },
+                    Items = new Dictionary<string, RepoSecretConfig>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["ITEM_KEY"] = new()
+                        {
+                            ProviderChain =
+                            [
+                                new RepoSecretProviderRouteConfig
+                                {
+                                    ProviderRef = "automation",
+                                    Runtime = provider,
+                                    Env = itemEnvironmentName,
+                                },
+                            ],
+                        },
+                    },
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["application"] = new()
+                        {
+                            ProviderChain =
+                            [
+                                new RepoSecretCollectionRouteConfig
+                                {
+                                    ProviderRef = "automation",
+                                    Runtime = provider,
+                                    Prefix = collectionPrefix,
+                                    StripPrefix = true,
+                                    Include = [collectionEnvironmentName],
+                                },
+                            ],
+                            MapToEnv = true,
+                        },
+                    },
+                },
+            };
+            using var resolver = new ConfigSecretResolver(
+                config,
+                new Dictionary<string, string>(),
+                SecretProviderRegistry.CreateDefault(),
+                new CiInfo(isCi, provider, null, null, false));
+
+            var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+            Assert.True(preflight.Success);
+            Assert.Equal(syntheticValue, preflight.ResolvedValues["ITEM_KEY"]);
+            Assert.Equal(syntheticValue, preflight.AllResolvedValues!["API_KEY"]);
+            Assert.Equal(provider, preflight.Metadata["ITEM_KEY"].Provider);
+            Assert.Equal(provider, preflight.Metadata["API_KEY"].Provider);
+            Assert.Equal(syntheticValue, preflight.MappedEnvironment["API_KEY"]);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(itemEnvironmentName, originalItemValue);
+            Environment.SetEnvironmentVariable(collectionEnvironmentName, originalCollectionValue);
+        }
+    }
+
+    [Theory]
+    [InlineData("awx", true, "ci", true)]
+    [InlineData("awx", true, "local", false)]
+    [InlineData("ansible", false, "local", true)]
+    [InlineData("ansible", false, "ci", false)]
+    public async Task AutomationRuntimeSelectorsRespectBroadCiAndLocalContexts(
+        string provider,
+        bool isCi,
+        string runtime,
+        bool shouldResolve)
+    {
+        const string prefix = "REXO_TEST_AUTOMATION_RUNTIME_";
+        const string environmentName = prefix + "API_KEY";
+        const string syntheticValue = "synthetic-runtime-secret";
+        var originalValue = Environment.GetEnvironmentVariable(environmentName);
+        Environment.SetEnvironmentVariable(environmentName, syntheticValue);
+
+        try
+        {
+            var config = new RepoConfig("collections", [], [])
+            {
+                Secrets = new RepoSecretsConfig
+                {
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                    {
+                        ["application"] = new()
+                        {
+                            ProviderChain =
+                            [
+                                new RepoSecretCollectionRouteConfig
+                                {
+                                    Provider = provider,
+                                    Runtime = runtime,
+                                    Prefix = prefix,
+                                    StripPrefix = true,
+                                    Include = [environmentName],
+                                },
+                            ],
+                        },
+                    },
+                },
+            };
+            using var resolver = new ConfigSecretResolver(
+                config,
+                new Dictionary<string, string>(),
+                SecretProviderRegistry.CreateDefault(),
+                new CiInfo(isCi, provider, null, null, false));
+
+            var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+            Assert.Equal(shouldResolve, preflight.Success);
+            if (shouldResolve)
+            {
+                Assert.Equal(syntheticValue, preflight.AllResolvedValues!["API_KEY"]);
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(environmentName, originalValue);
+        }
+    }
+
+    [Theory]
+    [InlineData("awx")]
+    [InlineData("ansible")]
+    public async Task AutomationProviderCanBeUsedWithoutMatchingContextMarker(string providerType)
+    {
+        const string variableName = "REXO_TEST_AUTOMATION_EXPLICIT_PROVIDER";
+        const string syntheticValue = "synthetic-explicit-provider-secret";
+        var originalValue = Environment.GetEnvironmentVariable(variableName);
+        using var environment = CiEnvironmentVariableScope.CreateIsolatedCiScope();
+        Environment.SetEnvironmentVariable(variableName, syntheticValue);
+
+        try
+        {
+            var registry = SecretProviderRegistry.CreateDefault();
+            Assert.True(registry.TryResolve(providerType, out var provider));
+            Assert.NotNull(provider);
+
+            var result = await provider!.ResolveAsync(
+                new SecretRequest(
+                    "API_KEY",
+                    providerType,
+                    variableName,
+                    Required: true,
+                    SecretCachePolicy.Disabled),
+                CancellationToken.None);
+
+            Assert.True(result.Success);
+            Assert.Equal(syntheticValue, result.Value);
+            Assert.Equal(providerType, result.Provider);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variableName, originalValue);
+        }
     }
 
     [Fact]

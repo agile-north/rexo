@@ -101,6 +101,7 @@ Start with the [documentation index](docs/README.md), [getting started](docs/get
 - [Template Variables](docs/configuration/templates.md) — Variables, filters, expressions
 - [Secrets](docs/configuration/secrets.md) — Individual secrets and shared provider concepts
 - [Secret Collections](docs/configuration/secret-collections.md) — Import named secrets from environment variables, 1Password Developer Environments and other supported providers
+- [AWX and Ansible integration](docs/integrations/ansible.md) — Explicit runtime context, environment-backed secrets and structured workflow results
 
 **Lifecycle & Execution:**
 

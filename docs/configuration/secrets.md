@@ -123,12 +123,14 @@ If no inline provider is set, Rexo evaluates these chains in order:
 If a provider chain is configured, Rexo evaluates candidates in order and skips candidates whose `runtime` does not match the current process:
 
 - `local` matches non-CI execution
-- `ci` matches any detected CI
-- a CI provider name such as `github-actions`, `azure-devops`, `gitlab-ci`, or `bitbucket-pipelines` matches that runtime only
+- `ci` matches any detected CI, including AWX
+- `local` matches non-CI execution, including standalone Ansible
+- `awx` and `ansible` match only their explicitly selected execution contexts
+- a named CI provider such as `github-actions`, `azure-devops`, `gitlab-ci`, or `bitbucket-pipelines` matches that provider
 
-Routes can also override `selector` and `env`, so the same secret item name can keep one logical identity while pointing at different backing names in different runtimes or providers.
+Routes can also override `selector` and `env`, so the same secret item name can keep one logical identity while pointing at different backing names in different runtimes or providers. Exact and broad runtime routes may both apply; declared provider-chain order remains authoritative.
 
-The built-in `github-actions`, `azure-devops`, and `gitlab-ci` secret providers are env-backed aliases: they resolve from the current job environment, which lets you keep CI-specific selection explicit without introducing provider API calls into the runtime.
+The built-in `github-actions`, `azure-devops`, `gitlab-ci`, `awx`, and `ansible` secret providers are environment-backed aliases: they resolve explicitly supplied values from the current process or file environment and do not call provider APIs. AWX and standalone Ansible contexts require the explicit `REXO_AUTOMATION_CONTEXT` marker; see the [integration guide](../integrations/ansible.md).
 
 For advanced GitLab scenarios, use provider type `gitlab` with mode-specific settings.
 

@@ -17,6 +17,13 @@ Environment variable source behavior:
   - `.rexo/.env` (higher file precedence)
   - `.env` (root)
 - This applies to template `{{env.<VAR>}}` lookups and provider environment-driven behavior.
+- `runtime.environment.loadFiles: false` disables the file fallback. Template lookups
+  still see Rexo's process environment even when run-step inheritance is disabled;
+  see [runtime environment controls](runtime.md#runtimeenvironment).
+- Run-step overlays use a different precedence order: enabled dotenv values can
+  override ambient values in the child process. Do not assume `{{env.VAR}}`
+  and the executing shell's `VAR` have the same value. Prefer mapped secrets
+  over interpolating credentials into command text.
 
 ---
 
@@ -50,6 +57,8 @@ Available in any `run` step string:
 | `{{push.<field>}}` | Aggregated push summary derived from step outputs |
 
 `repo.branch`, `repo.commitSha`, `repo.shortSha`, and `repo.remoteUrl` remain available for compatibility. Prefer `git.*` for new templates.
+
+The existing `ci.*` namespace also represents explicitly selected [AWX and standalone Ansible contexts](../integrations/ansible.md#optional-metadata-contract). AWX has `ci.isCi: true`; standalone Ansible has `ci.isCi: false` when no existing CI context takes precedence. `ci.provider` can therefore be populated even when `ci.isCi` is false. Optional job metadata may be absent; Git fields still describe the actual repository.
 
 Dry-run is exposed through the options bag as `{{options.dry-run}}`, so commands and
 steps can branch on it directly in `run` strings and `when` expressions.

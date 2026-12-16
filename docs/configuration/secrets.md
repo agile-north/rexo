@@ -8,6 +8,29 @@ Choose `secrets.items` for individually configured named secrets, or [secret col
 - mapped runtime environment variables via `mapToEnv` (a variable name for an individual item, a boolean opt-in for a collection)
 - supported named-secret consumers, such as Windows host logon credentials via command/run-step `passwordSecret` and container secret mounts
 
+## Secret resolution and run-step environments
+
+Resolving a secret is distinct from exposing it to a command. A secret provider
+can use Rexo's ambient authentication environment even if native run steps do
+not inherit that environment. Containers do not automatically receive arbitrary
+host variables.
+
+- Use `mapToEnv` (or `mapToEnvs` for individual items) to expose resolved values
+  to run steps under the intended variable names.
+- Use `exposeInTemplates` only when a supported template needs the value. Template
+  access is separate from runtime environment mapping.
+- Use `requiredSecrets` to require a logical secret before the command starts;
+  it does not itself create an environment mapping.
+- Use [runtime environment controls](runtime.md#runtimeenvironment) to disable
+  automatic dotenv loading and/or general ambient inheritance. Provider bootstrap
+  credentials remain available to providers, not automatically to restricted steps.
+
+For an example combining restricted execution with mapped provider secrets,
+see [isolated run steps](secret-collections.md#isolated-run-steps-with-provider-backed-mappings).
+For collection-level and member-level requiredness, see
+[optional collection members](secret-collections.md#optional-collection-members).
+These controls do not constitute a sandbox.
+
 ## Windows Host Logon Passwords
 
 [`user`, optional `domain`, and `passwordSecret`](commands.md#host-execution-user-user)
@@ -49,9 +72,10 @@ Globally required secrets retain the existing preflight behavior.
 
 Keep login secrets out of template exposure and environment mappings. Rexo supplies the
 resolved password directly to Windows process creation, masks it in captured output/errors,
-and does not put it in command arguments or config/run-manifest output. Existing inherited
-environment variables are not sanitized: an env-backed password source remains in that
-environment. Choose a non-env provider if the child must not inherit the password source.
+and does not put it in command arguments or config/run-manifest output. By default an
+env-backed password source remains in the inherited environment. Use the
+[runtime environment controls](runtime.md#runtimeenvironment) or a non-env provider
+when the child must not inherit the password source.
 Secrets are handled in process memory; this is not a guarantee of encrypted memory storage.
 
 Container-only execution does not consume optional host logon credentials; explicit host
@@ -105,7 +129,102 @@ than inherit the command's credentials. Unix host switching does not use Windows
 
 ## Provider resolution
 
-Rexo resolves each secret item using the first matching branch below.
+Rexo selects the first configured provider source in the precedence order below.
+An explicit provider or chain takes precedence over inherited defaults; `auto` is an
+opt-in routing directive, not a different precedence model.
+
+For bulk retrieval, see [automatic collection routing](secret-collections.md#automatic-routing).
+
+### Automatic runtime-backed routing
+
+`auto` is an opt-in routing directive, not a secret store. The existing default remains
+`env`. Set it on an item, a chain route, or `secrets.defaults.provider` (or its
+`providerChain`); policies and execution-environment secret configuration use the same
+contract. This is a configuration fragment:
+
+```yaml
+secrets:
+  defaults:
+    provider: auto
+  items:
+    publishingKey:
+      env: NUGET_API_KEY
+      mapToEnv: NUGET_API_KEY
+```
+
+Automatic routing uses Rexo's existing detected execution context:
+
+| Runtime | Preferred provider |
+| --- | --- |
+| GitHub Actions | `github-actions` |
+| Azure DevOps | `azure-devops` |
+| GitLab CI | `gitlab-ci` |
+| AWX | `awx` |
+| Standalone Ansible | `ansible` |
+| Local, Bitbucket Pipelines, other or unknown CI | `env` |
+
+If the preferred provider is unavailable, or lacks the requested capability, Rexo
+selects `env`. The CI individual providers check the process environment, first by
+the requested name and then its uppercase form. If no usable process value is found,
+the automatic route uses the normal `env` lookup, including repository environment files
+(`.rexo/.env` before the root `.env`). A non-empty selected process value takes
+precedence over a file value. The automatic route does not fetch secrets from a
+CI platform's remote secret store; the pipeline must expose the variables to Rexo.
+
+Automatic lookup chooses the environment name in this order: route `env`, route `selector`,
+item `env`, item `selector`, logical secret name. Prefer route-specific selectors and
+environment names in heterogeneous chains: an external path is not automatically
+converted into an environment name. A selected `op://` value uses the existing implicit
+1Password resolution; if it fails, the reference is not returned as a secret and Rexo does
+not fall through to a file value for that selected process variable. Automatic reference
+resolution uses the existing 1Password mechanism in isolation from unrelated item-level
+provider settings or authentication. Its equivalent implicit environment fallback does not
+retry the same failed reference with those unrelated settings. If the implicit fallback
+selects a different environment variable, that lookup remains eligible but still resolves
+references in isolation. Intentionally different explicit routes remain eligible in their
+authored chain order.
+
+`auto` does not discover external stores, select deployment environments, or grant access.
+Configure 1Password, GitLab API/Vault, `exec`, and other external providers explicitly.
+Named provider definitions must have a concrete `type`: use `provider: auto` instead of
+`type: auto`. A `providerRef` named `auto` still refers to its concrete named definition.
+An automatic route does not search named provider definitions for runtime credentials.
+For an explicit external provider, configure authentication and provider-specific settings
+on its named definition; individual item-level settings still apply to explicit
+providers according to the existing merge rules. The automatic route does not pass
+those settings to the selected CI provider. An explicitly supplied `op://` value may
+still use the existing implicit 1Password named-provider configuration (a named
+`op` provider of type `1password`, otherwise the first configured 1Password provider).
+
+For example, this fragment prefers an explicit local secret and uses automatic routing
+only at the next chain position:
+
+```yaml
+secrets:
+  items:
+    publishingKey:
+      providerChain:
+        - provider: 1password
+          selector: "op://Publishing/NuGet/API_KEY"
+          runtime: local
+        - provider: auto
+          env: NUGET_API_KEY
+      fallbackToEnvironment: false
+```
+
+`fallbackToEnvironment: false` disables the additional *implicit* individual `env`
+fallback, not an explicitly authored `env` or `auto` route. `stopOnFirstError: true`
+stops after the first failed applicable authored route; the runtime lookup and its
+environment-file fallback are parts of one automatic route. If the local 1Password
+route succeeds, the automatic route is not attempted. In CI, the local route is skipped.
+Equivalent lookups within a single resolution are avoided where safe; distinct
+explicit routes remain eligible. This is not an additional secret cache.
+
+Use `rx config explain secrets.items.publishingKey.providerChain` for the authored
+configuration and `rx secrets doctor` or `rx secrets preflight` for active resolution.
+The preferred automatic provider is not necessarily the provider that ultimately
+resolved the secret. See [diagnostics](#diagnostics) and
+[automatic collections](secret-collections.md#automatic-routing).
 
 ### 1. Inline provider or provider reference
 
@@ -114,21 +233,30 @@ If the provider fails, it only falls back to environment lookup when `fallbackTo
 
 ### 2. Provider chain
 
-If no inline provider is set, Rexo evaluates these chains in order:
+If no inline provider or provider reference is set, Rexo chooses the first configured
+source below (it does not concatenate these chains):
 
 1. `secrets.items.<name>.providerChain`
 2. `secrets.defaults.providerChain`
 3. `secrets.defaults.provider`
 
+If none is configured, the existing environment fallback applies.
+
 If a provider chain is configured, Rexo evaluates candidates in order and skips candidates whose `runtime` does not match the current process:
 
-- `local` matches non-CI execution
-- `ci` matches any detected CI
-- a CI provider name such as `github-actions`, `azure-devops`, `gitlab-ci`, or `bitbucket-pipelines` matches that runtime only
+- Omitted or `any` matches any execution context.
+- `local` matches non-CI execution, including standalone Ansible.
+- `ci` matches any detected CI, including AWX.
+- `unknown`, `github-actions`, `azure-devops`, `gitlab-ci`, `bitbucket-pipelines`,
+  `awx` or `ansible` matches that detected context; `awx` and `ansible` require
+  their explicitly established contexts.
 
-Routes can also override `selector` and `env`, so the same secret item name can keep one logical identity while pointing at different backing names in different runtimes or providers.
+Runtime filters are applied before automatic routing; an inapplicable route is not
+attempted. A runtime selector does not imply that a corresponding secret provider exists.
 
-The built-in `github-actions`, `azure-devops`, and `gitlab-ci` secret providers are env-backed aliases: they resolve from the current job environment, which lets you keep CI-specific selection explicit without introducing provider API calls into the runtime.
+Routes can also override `selector` and `env`, so the same secret item name can keep one logical identity while pointing at different backing names in different runtimes or providers. Exact and broad runtime routes may both apply; declared provider-chain order remains authoritative.
+
+The built-in `github-actions`, `azure-devops`, `gitlab-ci`, `awx`, and `ansible` individual secret providers read the current process environment; they do not call provider APIs. The ordinary `env` resolver (including an enabled individual environment fallback) also supports repository environment files and implicit `op://` references. Environment-backed [collections](secret-collections.md#provider-capabilities) share the collection resolver, including file-backed sources. AWX and standalone Ansible runtime detection requires the explicit `REXO_AUTOMATION_CONTEXT` marker; explicitly using either provider does not. See the [integration guide](../integrations/ansible.md).
 
 For advanced GitLab scenarios, use provider type `gitlab` with mode-specific settings.
 
@@ -217,8 +345,10 @@ Notes:
 
 ### 3. Environment fallback
 
-When no provider succeeds, Rexo falls back to `env` by default.
-Set `fallbackToEnvironment: false` to disable that fallback.
+When no configured provider succeeds, Rexo tries an implicit `env` fallback by default,
+unless stopped by `stopOnFirstError`. Set `fallbackToEnvironment: false` to disable only
+that implicit attempt. It does not disable explicitly configured `env` or `auto` routes.
+Collections have no corresponding implicit fallback.
 
 If an environment value begins with `op://`, Rexo treats it as a 1Password selector and resolves it through the 1Password provider automatically.
 That lets you keep the item configured as `env` while storing a 1Password reference in the environment on developer machines.
@@ -442,7 +572,15 @@ Behavior:
 - `rx secrets doctor` actively resolves and diagnoses configured individual secrets and applicable collections, including provider availability and authentication failures.
 - `rx secrets preflight` validates required secret availability and execution readiness, including applicable collections and optional collection diagnostics.
 - Reports collection provider, selected route, origin, required/optional status, registration state, member counts and safe logical names; item diagnostics include template and `mapToEnv` metadata.
-- Never prints secret values.
+- When an applicable automatic route is configured, reports `automaticRoute=auto`,
+  `runtime` and `automaticProvider` (the preferred concrete provider, not evidence that
+  the route was attempted). On successful resolution, `provider` and `source` describe
+  the actual result, which can differ from the preferred provider. For example, an
+  individual secret may prefer `github-actions` but resolve from `env` with
+  `source=file-env`, or resolve through an explicit 1Password reference.
+- Diagnostics are intended to report metadata rather than secret values. Keep
+  configuration, legacy provider errors and external tool output private; do not
+  treat masking as a guarantee that all sensitive material is removed.
 - Returns non-zero when structural configuration is invalid or required secrets are unresolved.
 
 Common 1Password failures the diagnostics can help surface:

@@ -95,12 +95,13 @@ Start with the [documentation index](docs/README.md), [getting started](docs/get
 - [CLI workflow commands](docs/configuration/README.md#cli-workflow-and-safety) — check, explain, graph, shell completion, policy locks, and local artifact promotion
 - [Commands & Steps](docs/configuration/commands.md) — Commands, options, merge semantics
 - [Versioning](docs/configuration/versioning.md) — Version providers, auto-detection
-- [Runtime Settings](docs/configuration/runtime.md) — Output, push policy, tests, analysis
+- [Runtime Settings](docs/configuration/runtime.md) — Run-step environment controls, output paths and push policy
 - [Output Contract](docs/configuration/output-contract.md) — `--json`, `--json-file`, sidecar manifest fields
 - [CI/CD Emission Reference](docs/configuration/ci-output-emission.md) — Complete safe/full variable catalogs, provider destinations, and release gates
 - [Template Variables](docs/configuration/templates.md) — Variables, filters, expressions
 - [Secrets](docs/configuration/secrets.md) — Individual secrets and shared provider concepts
-- [Secret Collections](docs/configuration/secret-collections.md) — Import named secrets from environment variables, 1Password Developer Environments and other supported providers
+- [Secret Collections](docs/configuration/secret-collections.md) — Import required and optional members from environment variables, 1Password Developer Environments and other supported providers
+- [AWX and Ansible integration](docs/integrations/ansible.md) — Explicit runtime context, environment-backed secrets and structured workflow results
 
 **Lifecycle & Execution:**
 

@@ -14,11 +14,11 @@ Rexo is a configuration-driven repository command runtime. Start with the workfl
 ## Configuration and execution
 
 - [Versioning](configuration/versioning.md)
-- [Runtime and output settings](configuration/runtime.md)
+- [Runtime and output settings](configuration/runtime.md) — run-step environment controls, output paths and push policy
 - [Templates and expressions](configuration/templates.md)
 - [Containers](configuration/containerized-run.md)
 - [Secrets](configuration/secrets.md) — individual secrets and shared provider concepts
-- [Secret collections](configuration/secret-collections.md) — bulk imports, provider capabilities, filtering and examples
+- [Secret collections](configuration/secret-collections.md) — bulk imports, required and optional members, provider capabilities and filtering
 - [Environment selection and local promotion](configuration/environments.md)
 - [CLI overrides](configuration/overrides.md)
 - [Structured output and manifests](configuration/output-contract.md)
@@ -31,6 +31,11 @@ Rexo is a configuration-driven repository command runtime. Start with the workfl
 - [Step-level builtins](builtins/README.md) — reusable execution primitives
 - [Verified artifact handoffs](guides/verified-handoffs.md) — prepare and verify exact outputs; publish only when supported
 - [GitHub releases](embedded/github-release.md) and [test/coverage reporting](embedded/github-reports.md)
+
+## Integrations
+
+- [AWX and Ansible](integrations/ansible.md) — explicit execution context, environment-backed secrets, and structured workflow results
+  - [Maintainer verification](integrations/ansible-verification.md) — synthetic fixture and live Ansible/AWX tests
 
 ## Troubleshooting
 

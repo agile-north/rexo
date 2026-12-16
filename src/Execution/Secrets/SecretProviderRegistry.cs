@@ -14,6 +14,8 @@ public sealed class SecretProviderRegistry
         registry.Register(new EnvironmentSecretCollectionProvider("azure-devops"));
         registry.Register(new EnvironmentSecretCollectionProvider("gitlab-ci"));
         registry.Register(new EnvironmentSecretCollectionProvider("gitlab"));
+        registry.Register(new EnvironmentSecretCollectionProvider("awx"));
+        registry.Register(new EnvironmentSecretCollectionProvider("ansible"));
         registry.Register(new ExecSecretProvider());
         registry.Register(new OnePasswordSecretProvider());
         registry.Register(new GitLabSecretProvider());

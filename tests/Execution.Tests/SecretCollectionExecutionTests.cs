@@ -9,6 +9,418 @@ using Rexo.Execution.Secrets;
 public sealed class SecretCollectionExecutionTests
 {
     [Fact]
+    public async Task SuccessfulAllOptionalEmptyCollectionStopsFallbackChain()
+    {
+        var empty = new FakeCollectionProvider("empty", new Dictionary<string, string>());
+        var later = new FakeCollectionProvider("later", new Dictionary<string, string> { ["APP_OPTIONAL"] = "later-value" });
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(empty);
+        registry.Register(later);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = new()
+                    {
+                        Include = ["APP_OPTIONAL"],
+                        Optional = ["APP_OPTIONAL"],
+                        ProviderChain =
+                        [
+                            new RepoSecretCollectionRouteConfig { Provider = "empty" },
+                            new RepoSecretCollectionRouteConfig { Provider = "later" },
+                        ],
+                    },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.True(preflight.Success);
+        Assert.Equal(1, empty.Calls);
+        Assert.Equal(0, later.Calls);
+        Assert.False(resolver.CollectionResolutions["application"].Members!.Any());
+    }
+
+    [Fact]
+    public async Task OptionalMemberDoesNotMakeProviderFailureSuccessful()
+    {
+        var provider = new FailingCollectionProvider("failing");
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(provider);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = new()
+                    {
+                        Provider = "failing",
+                        Include = ["APP_OPTIONAL"],
+                        Optional = ["APP_OPTIONAL"],
+                    },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.False(preflight.Success);
+        Assert.Equal(SecretCollectionFailureKind.ProviderUnavailable, resolver.CollectionResolutions["application"].FailureKind);
+    }
+
+    [Fact]
+    public async Task PresentInvalidOptionalValueRemainsInvalid()
+    {
+        var provider = new FakeCollectionProvider("custom", new Dictionary<string, string> { ["APP_OPTIONAL"] = " \t " });
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(provider);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = new()
+                    {
+                        Provider = "custom",
+                        Include = ["APP_OPTIONAL"],
+                        Optional = ["APP_OPTIONAL"],
+                    },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.False(preflight.Success);
+        Assert.Equal(SecretCollectionFailureKind.InvalidMemberValue, resolver.CollectionResolutions["application"].FailureKind);
+    }
+
+    [Fact]
+    public async Task RouteLevelEmptyOptionalListClearsInheritedOptionalMembers()
+    {
+        var empty = new FakeCollectionProvider("empty", new Dictionary<string, string>());
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(empty);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = new()
+                    {
+                        Include = ["APP_REQUIRED", "APP_OPTIONAL"],
+                        Optional = ["APP_OPTIONAL"],
+                        ProviderChain =
+                        [
+                            new RepoSecretCollectionRouteConfig
+                            {
+                                Provider = "empty",
+                                Include = ["APP_OPTIONAL"],
+                                Optional = [],
+                            },
+                        ],
+                    },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.False(preflight.Success);
+        Assert.Equal(SecretCollectionFailureKind.MissingSource, resolver.CollectionResolutions["application"].FailureKind);
+        Assert.Equal(1, empty.Calls);
+    }
+
+    [Fact]
+    public async Task EntirelyOptionalIncludeMayResolveEmptyButLegacyIncludeFails()
+    {
+        var provider = new FakeCollectionProvider("custom", new Dictionary<string, string>());
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(provider);
+        var collection = new RepoSecretCollectionConfig
+        {
+            Provider = "custom",
+            Include = ["OPTIONAL_MEMBER"],
+            Optional = ["OPTIONAL_MEMBER"],
+            MapToEnv = true,
+        };
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig> { ["application"] = collection },
+            },
+        };
+        using (var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry))
+        {
+            var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+            Assert.True(result.Success);
+            Assert.Empty(result.MappedEnvironment);
+        }
+
+        config.Secrets.Collections["application"] = collection with { Optional = null };
+        using var legacy = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+        Assert.False((await legacy.PreflightRequiredAsync(CancellationToken.None)).Success);
+    }
+
+    [Fact]
+    public async Task LegacyEnvironmentCollectionIgnoresUnusablePrefixMembers()
+    {
+        const string prefix = "REXO_LEGACY_EMPTY_COLLECTION_";
+        var emptyAmbient = prefix + "EMPTY_AMBIENT";
+        var whitespaceAmbient = prefix + "WHITESPACE_AMBIENT";
+        var usableAmbient = prefix + "USABLE_AMBIENT";
+        var emptyFile = prefix + "EMPTY_FILE";
+        var previous = new[]
+        {
+            emptyAmbient,
+            whitespaceAmbient,
+            usableAmbient,
+            emptyFile,
+        }.ToDictionary(name => name, Environment.GetEnvironmentVariable, StringComparer.Ordinal);
+        try
+        {
+            Environment.SetEnvironmentVariable(emptyAmbient, string.Empty);
+            Environment.SetEnvironmentVariable(whitespaceAmbient, " \t ");
+            Environment.SetEnvironmentVariable(usableAmbient, "database");
+            Environment.SetEnvironmentVariable(emptyFile, null);
+            Assert.Equal(string.Empty, Environment.GetEnvironmentVariable(emptyAmbient));
+            Assert.Equal(" \t ", Environment.GetEnvironmentVariable(whitespaceAmbient));
+            var provider = new EnvironmentSecretCollectionProvider();
+
+            var result = await provider.ResolveCollectionAsync(
+                new SecretCollectionRequest(
+                    "application",
+                    "env",
+                    null,
+                    null,
+                    FileEnvironment: new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        [emptyFile] = string.Empty,
+                    },
+                    Prefix: prefix),
+                CancellationToken.None);
+
+            Assert.True(result.Success);
+            var members = result.Members!;
+            Assert.Single(members);
+            Assert.Equal("database", members[usableAmbient]);
+        }
+        finally
+        {
+            foreach (var (name, value) in previous)
+            {
+                Environment.SetEnvironmentVariable(name, value);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" \t ")]
+    public async Task LegacyExplicitIncludeFailsWhenNoUsableValueExists(string? processValue)
+    {
+        const string name = "REXO_LEGACY_REQUIRED_COLLECTION_VALUE";
+        var previous = Environment.GetEnvironmentVariable(name);
+        try
+        {
+            Environment.SetEnvironmentVariable(name, processValue);
+            var config = new RepoConfig("collections", [], [])
+            {
+                Secrets = new RepoSecretsConfig
+                {
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                    {
+                        ["application"] = new()
+                        {
+                            Provider = "env",
+                            Include = [name],
+                        },
+                    },
+                },
+            };
+            using var resolver = new ConfigSecretResolver(
+                config,
+                new Dictionary<string, string>(StringComparer.Ordinal) { [name] = string.Empty },
+                SecretProviderRegistry.CreateDefault());
+
+            var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+            Assert.False(result.Success);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, previous);
+        }
+    }
+
+    [Fact]
+    public async Task OptionalEnvironmentMembersDistinguishAbsentInvalidAndDotenvFallbackValues()
+    {
+        const string absentName = "REXO_OPTIONAL_COLLECTION_ABSENT";
+        const string validName = "REXO_OPTIONAL_COLLECTION_VALID";
+        const string invalidName = "REXO_OPTIONAL_COLLECTION_INVALID";
+        const string fallbackName = "REXO_OPTIONAL_COLLECTION_FALLBACK";
+        const string emptyFileName = "REXO_OPTIONAL_COLLECTION_EMPTY_FILE";
+        var previous = new[]
+        {
+            absentName,
+            validName,
+            invalidName,
+            fallbackName,
+            emptyFileName,
+        }.ToDictionary(name => name, Environment.GetEnvironmentVariable, StringComparer.Ordinal);
+        try
+        {
+            Environment.SetEnvironmentVariable(absentName, null);
+            Environment.SetEnvironmentVariable(validName, "process-value");
+            Environment.SetEnvironmentVariable(invalidName, " \t ");
+            Environment.SetEnvironmentVariable(fallbackName, string.Empty);
+            Environment.SetEnvironmentVariable(emptyFileName, null);
+            var provider = new EnvironmentSecretCollectionProvider();
+            var fileEnvironment = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [fallbackName] = "dotenv-value",
+                [emptyFileName] = string.Empty,
+            };
+
+            var result = await provider.ResolveCollectionAsync(
+                new SecretCollectionRequest(
+                    "application",
+                    "env",
+                    null,
+                    null,
+                    FileEnvironment: fileEnvironment,
+                    Include: [absentName, validName, invalidName, fallbackName, emptyFileName],
+                    Optional: [absentName, validName, invalidName, fallbackName, emptyFileName]),
+                CancellationToken.None);
+
+            Assert.True(result.Success);
+            var members = result.Members!;
+            Assert.DoesNotContain(absentName, members.Keys);
+            Assert.Equal("process-value", members[validName]);
+            Assert.Equal(" \t ", members[invalidName]);
+            Assert.Equal("dotenv-value", members[fallbackName]);
+            Assert.Equal(string.Empty, members[emptyFileName]);
+
+            var config = new RepoConfig("collections", [], [])
+            {
+                Secrets = new RepoSecretsConfig
+                {
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                    {
+                        ["application"] = new()
+                        {
+                            Provider = "env",
+                            Include = [invalidName, emptyFileName],
+                            Optional = [invalidName, emptyFileName],
+                        },
+                    },
+                },
+            };
+            using var resolver = new ConfigSecretResolver(
+                config,
+                new Dictionary<string, string>(StringComparer.Ordinal),
+                SecretProviderRegistry.CreateDefault());
+
+            var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+            Assert.False(preflight.Success);
+            Assert.Equal(SecretCollectionFailureKind.InvalidMemberValue, resolver.CollectionResolutions["application"].FailureKind);
+        }
+        finally
+        {
+            foreach (var (name, value) in previous)
+            {
+                Environment.SetEnvironmentVariable(name, value);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task OptionalEnvironmentMemberDoesNotChangeUnrelatedLegacyRequiredMemberHandling()
+    {
+        const string optionalName = "REXO_OPTIONAL_MIXED_COLLECTION_VALUE";
+        const string legacyName = "REXO_LEGACY_MIXED_COLLECTION_EMPTY";
+        var previous = new[]
+        {
+            optionalName,
+            legacyName,
+        }.ToDictionary(name => name, Environment.GetEnvironmentVariable, StringComparer.Ordinal);
+        try
+        {
+            Environment.SetEnvironmentVariable(optionalName, "optional-value");
+            Environment.SetEnvironmentVariable(legacyName, string.Empty);
+            var config = new RepoConfig("collections", [], [])
+            {
+                Secrets = new RepoSecretsConfig
+                {
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                    {
+                        ["application"] = new()
+                        {
+                            Provider = "env",
+                            Include = [optionalName, legacyName],
+                            Optional = [optionalName],
+                        },
+                    },
+                },
+            };
+            using var resolver = new ConfigSecretResolver(
+                config,
+                new Dictionary<string, string>(StringComparer.Ordinal),
+                SecretProviderRegistry.CreateDefault());
+
+            var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+            Assert.False(result.Success);
+            Assert.Equal(SecretCollectionFailureKind.MissingMembers, resolver.CollectionResolutions["application"].FailureKind);
+        }
+        finally
+        {
+            foreach (var (name, value) in previous)
+            {
+                Environment.SetEnvironmentVariable(name, value);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task OptionalMembersMustBelongToEffectiveInclude()
+    {
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = new()
+                    {
+                        Provider = "env",
+                        Include = ["APP_REQUIRED"],
+                        Optional = ["APP_OTHER"],
+                    },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), SecretProviderRegistry.CreateDefault());
+        var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+        Assert.False(result.Success);
+        Assert.Contains(result.Errors, error => error.Message.Contains("optional members", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task EnvironmentCollectionFiltersPrefixStripsAndMapsValues()
     {
         var prefix = "REXO_COLLECTION_TEST_";
@@ -51,8 +463,11 @@ public sealed class SecretCollectionExecutionTests
         }
     }
 
-    [Fact]
-    public async Task EnvironmentCollectionRejectsUnrestrictedAmbientImport()
+    [Theory]
+    [InlineData("env")]
+    [InlineData("awx")]
+    [InlineData("ansible")]
+    public async Task EnvironmentCollectionRejectsUnrestrictedAmbientImport(string provider)
     {
         var config = new RepoConfig("collections", [], [])
         {
@@ -60,7 +475,7 @@ public sealed class SecretCollectionExecutionTests
             {
                 Collections = new Dictionary<string, RepoSecretCollectionConfig>(StringComparer.OrdinalIgnoreCase)
                 {
-                    ["everything"] = new() { Provider = "env", Required = false },
+                    ["everything"] = new() { Provider = provider, Required = false },
                 },
             },
         };
@@ -73,6 +488,188 @@ public sealed class SecretCollectionExecutionTests
 
         Assert.False(preflight.Success);
         Assert.Contains(preflight.Errors, error => error.Message.Contains("prefix or include list", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("awx", true)]
+    [InlineData("ansible", false)]
+    public async Task AutomationProviderAliasesResolveIndividualSecretsAndCollections(
+        string provider,
+        bool isCi)
+    {
+        const string itemEnvironmentName = "REXO_TEST_AUTOMATION_ITEM";
+        const string collectionPrefix = "REXO_TEST_AUTOMATION_COLLECTION_";
+        const string collectionEnvironmentName = collectionPrefix + "API_KEY";
+        const string syntheticValue = "synthetic-automation-secret";
+        var originalItemValue = Environment.GetEnvironmentVariable(itemEnvironmentName);
+        var originalCollectionValue = Environment.GetEnvironmentVariable(collectionEnvironmentName);
+        using var environment = CiEnvironmentVariableScope.CreateIsolatedCiScope();
+        Environment.SetEnvironmentVariable(itemEnvironmentName, syntheticValue);
+        Environment.SetEnvironmentVariable(collectionEnvironmentName, syntheticValue);
+
+        try
+        {
+            var config = new RepoConfig("collections", [], [])
+            {
+                Secrets = new RepoSecretsConfig
+                {
+                    Providers = new Dictionary<string, RepoSecretProviderConfig>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["automation"] = new() { Type = provider },
+                    },
+                    Items = new Dictionary<string, RepoSecretConfig>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["ITEM_KEY"] = new()
+                        {
+                            ProviderChain =
+                            [
+                                new RepoSecretProviderRouteConfig
+                                {
+                                    ProviderRef = "automation",
+                                    Runtime = provider,
+                                    Env = itemEnvironmentName,
+                                },
+                            ],
+                        },
+                    },
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["application"] = new()
+                        {
+                            ProviderChain =
+                            [
+                                new RepoSecretCollectionRouteConfig
+                                {
+                                    ProviderRef = "automation",
+                                    Runtime = provider,
+                                    Prefix = collectionPrefix,
+                                    StripPrefix = true,
+                                    Include = [collectionEnvironmentName],
+                                },
+                            ],
+                            MapToEnv = true,
+                        },
+                    },
+                },
+            };
+            using var resolver = new ConfigSecretResolver(
+                config,
+                new Dictionary<string, string>(),
+                SecretProviderRegistry.CreateDefault(),
+                new CiInfo(isCi, provider, null, null, false));
+
+            var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+            Assert.True(preflight.Success);
+            Assert.Equal(syntheticValue, preflight.ResolvedValues["ITEM_KEY"]);
+            Assert.Equal(syntheticValue, preflight.AllResolvedValues!["API_KEY"]);
+            Assert.Equal(provider, preflight.Metadata["ITEM_KEY"].Provider);
+            Assert.Equal(provider, preflight.Metadata["API_KEY"].Provider);
+            Assert.Equal(syntheticValue, preflight.MappedEnvironment["API_KEY"]);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(itemEnvironmentName, originalItemValue);
+            Environment.SetEnvironmentVariable(collectionEnvironmentName, originalCollectionValue);
+        }
+    }
+
+    [Theory]
+    [InlineData("awx", true, "ci", true)]
+    [InlineData("awx", true, "local", false)]
+    [InlineData("ansible", false, "local", true)]
+    [InlineData("ansible", false, "ci", false)]
+    public async Task AutomationRuntimeSelectorsRespectBroadCiAndLocalContexts(
+        string provider,
+        bool isCi,
+        string runtime,
+        bool shouldResolve)
+    {
+        const string prefix = "REXO_TEST_AUTOMATION_RUNTIME_";
+        const string environmentName = prefix + "API_KEY";
+        const string syntheticValue = "synthetic-runtime-secret";
+        var originalValue = Environment.GetEnvironmentVariable(environmentName);
+        Environment.SetEnvironmentVariable(environmentName, syntheticValue);
+
+        try
+        {
+            var config = new RepoConfig("collections", [], [])
+            {
+                Secrets = new RepoSecretsConfig
+                {
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                    {
+                        ["application"] = new()
+                        {
+                            ProviderChain =
+                            [
+                                new RepoSecretCollectionRouteConfig
+                                {
+                                    Provider = provider,
+                                    Runtime = runtime,
+                                    Prefix = prefix,
+                                    StripPrefix = true,
+                                    Include = [environmentName],
+                                },
+                            ],
+                        },
+                    },
+                },
+            };
+            using var resolver = new ConfigSecretResolver(
+                config,
+                new Dictionary<string, string>(),
+                SecretProviderRegistry.CreateDefault(),
+                new CiInfo(isCi, provider, null, null, false));
+
+            var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+            Assert.Equal(shouldResolve, preflight.Success);
+            if (shouldResolve)
+            {
+                Assert.Equal(syntheticValue, preflight.AllResolvedValues!["API_KEY"]);
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(environmentName, originalValue);
+        }
+    }
+
+    [Theory]
+    [InlineData("awx")]
+    [InlineData("ansible")]
+    public async Task AutomationProviderCanBeUsedWithoutMatchingContextMarker(string providerType)
+    {
+        const string variableName = "REXO_TEST_AUTOMATION_EXPLICIT_PROVIDER";
+        const string syntheticValue = "synthetic-explicit-provider-secret";
+        var originalValue = Environment.GetEnvironmentVariable(variableName);
+        using var environment = CiEnvironmentVariableScope.CreateIsolatedCiScope();
+        Environment.SetEnvironmentVariable(variableName, syntheticValue);
+
+        try
+        {
+            var registry = SecretProviderRegistry.CreateDefault();
+            Assert.True(registry.TryResolve(providerType, out var provider));
+            Assert.NotNull(provider);
+
+            var result = await provider!.ResolveAsync(
+                new SecretRequest(
+                    "API_KEY",
+                    providerType,
+                    variableName,
+                    Required: true,
+                    SecretCachePolicy.Disabled),
+                CancellationToken.None);
+
+            Assert.True(result.Success);
+            Assert.Equal(syntheticValue, result.Value);
+            Assert.Equal(providerType, result.Provider);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variableName, originalValue);
+        }
     }
 
     [Fact]
@@ -263,6 +860,59 @@ public sealed class SecretCollectionExecutionTests
         finally
         {
             Environment.SetEnvironmentVariable(variableName, original);
+        }
+    }
+
+    [Theory]
+    [InlineData("REXO_AUTOMATION_CONTEXT")]
+    [InlineData("REXO_AUTOMATION_JOB_ID")]
+    [InlineData("REXO_AUTOMATION_ACTOR")]
+    [InlineData("REXO_AUTOMATION_JOB_URL")]
+    public async Task CollectionMappingsCannotOverwriteAutomationRuntimeVariables(string runtimeVariable)
+    {
+        const string prefix = "REXO_TEST_RESERVED_SOURCE_";
+        var sourceName = prefix + runtimeVariable;
+        var original = Environment.GetEnvironmentVariable(sourceName);
+        Environment.SetEnvironmentVariable(sourceName, "synthetic-reserved-mapping-value");
+
+        try
+        {
+            var config = new RepoConfig("collections", [], [])
+            {
+                Secrets = new RepoSecretsConfig
+                {
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                    {
+                        ["application"] = new()
+                        {
+                            Provider = "awx",
+                            Prefix = prefix,
+                            StripPrefix = true,
+                            Include = [sourceName],
+                            MapToEnv = true,
+                        },
+                    },
+                },
+            };
+            using var resolver = new ConfigSecretResolver(
+                config,
+                new Dictionary<string, string>(),
+                SecretProviderRegistry.CreateDefault(),
+                new CiInfo(true, "awx", null, null, false));
+
+            var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+            Assert.False(preflight.Success);
+            Assert.Contains(preflight.Errors, error =>
+                error.Message.Contains("reserved runtime variable", StringComparison.OrdinalIgnoreCase) &&
+                error.Message.Contains(runtimeVariable, StringComparison.Ordinal));
+            Assert.DoesNotContain("synthetic-reserved-mapping-value",
+                string.Join(Environment.NewLine, preflight.Errors.Select(error => error.Message)),
+                StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(sourceName, original);
         }
     }
 
@@ -933,29 +1583,69 @@ public sealed class SecretCollectionExecutionTests
             Assert.Null(await resolver.GetSecretValueAsync("DATABASE_PASSWORD", CancellationToken.None));
         }
 
-        [Fact]
-        public async Task EnvironmentCollectionFallsBackToFileValueWhenProcessValueIsWhitespace()
+    [Theory]
+    [InlineData("env", "")]
+    [InlineData("env", "  ")]
+    [InlineData("awx", "")]
+    [InlineData("awx", "  ")]
+    [InlineData("ansible", "")]
+    [InlineData("ansible", "  ")]
+    public async Task EnvironmentCollectionFallsBackToFileValueWhenProcessValueIsUnusable(
+        string providerType,
+        string processValue)
+    {
+        const string name = "REXO_COLLECTION_FILE_FALLBACK";
+        var original = Environment.GetEnvironmentVariable(name);
+        Environment.SetEnvironmentVariable(name, processValue);
+        try
         {
-            const string name = "REXO_COLLECTION_FILE_FALLBACK";
-            var original = Environment.GetEnvironmentVariable(name);
-            Environment.SetEnvironmentVariable(name, "  ");
-            try
-            {
-                var provider = new EnvironmentSecretCollectionProvider();
-                var result = await provider.ResolveCollectionAsync(
-                    new SecretCollectionRequest("application", "env", null, null,
-                        FileEnvironment: new Dictionary<string, string> { [name] = "file-secret" },
-                        Include: [name]),
-                    CancellationToken.None);
+            var provider = new EnvironmentSecretCollectionProvider(providerType);
+            var result = await provider.ResolveCollectionAsync(
+                new SecretCollectionRequest("application", providerType, null, null,
+                    FileEnvironment: new Dictionary<string, string> { [name] = "file-secret" },
+                    Include: [name]),
+                CancellationToken.None);
 
-                Assert.True(result.Success);
-                Assert.Equal("file-secret", result.Members![name]);
-            }
-            finally
-            {
-                Environment.SetEnvironmentVariable(name, original);
-            }
+            Assert.True(result.Success);
+            Assert.Equal("file-secret", result.Members![name]);
         }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, original);
+        }
+    }
+
+    [Theory]
+    [InlineData("env")]
+    [InlineData("awx")]
+    [InlineData("ansible")]
+    public async Task EnvironmentCollectionPrefersProcessValueOverFileValue(string providerType)
+    {
+        const string name = "REXO_COLLECTION_PROCESS_PRECEDENCE";
+        var original = Environment.GetEnvironmentVariable(name);
+        Environment.SetEnvironmentVariable(name, "process-secret");
+        try
+        {
+            var provider = new EnvironmentSecretCollectionProvider(providerType);
+            var result = await provider.ResolveCollectionAsync(
+                new SecretCollectionRequest(
+                    "application",
+                    providerType,
+                    null,
+                    null,
+                    FileEnvironment: new Dictionary<string, string> { [name] = "file-secret" },
+                    Include: [name]),
+                CancellationToken.None);
+
+            Assert.True(result.Success);
+            Assert.Equal(providerType, result.Provider);
+            Assert.Equal("process-secret", Assert.Single(result.Members!).Value);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, original);
+        }
+    }
 
         [Fact]
         public async Task WindowsProcessVariableWinsOverCaseVariantFileVariable()

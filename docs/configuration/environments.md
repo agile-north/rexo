@@ -5,6 +5,10 @@ that opt into them with `usesEnvironment: true`. They are selected explicitly wi
 `REXO_ENVIRONMENT`, or automatically from a safe source-branch match. Branch-based
 selection is a convenience, not an authorization boundary.
 
+AWX and standalone Ansible context do not select an environment. AWX is classified as CI, so the
+existing CI source-branch rules apply; explicitly supply the source branch when needed. See the
+[AWX and Ansible integration guide](../integrations/ansible.md) for the process metadata contract.
+
 ```yaml
 environmentSelection:
   sourceBranch:
@@ -75,7 +79,7 @@ bounded to 512 characters and 128 entries per environment.
 
 Source-branch precedence is `--source-branch`, the configured source-branch environment
 variable (default `REXO_SOURCE_BRANCH`), then CI metadata and local Git. GitHub Actions,
-Azure DevOps, GitLab CI, and Bitbucket Pipelines branch refs are normalized. Tags,
+Azure DevOps, GitLab CI, and Bitbucket Pipelines branch refs are normalized. AWX has no automatic trusted source-branch fallback; standalone Ansible retains local Git fallback when no CI provider takes precedence. Tags,
 detached `HEAD`, pull-request builds, and GitHub `workflow_run` do not automatically select
 an environment. An explicit `--environment` can still be used for a PR when appropriate.
 Set `environmentSelection.sourceBranch.fallback: none` to disable CI/local Git discovery;
@@ -144,7 +148,17 @@ commands:
     requiredSecrets: [DATABASE_PASSWORD, API_KEY]
 ```
 
-Environment collections are only activated for commands with `usesEnvironment: true`. Environment-independent commands do not retrieve deployment credentials. A same-name environment collection replaces the repository collection instead of merging provider routes or selectors. Explicit `secrets.items` entries remain the highest-precedence override.
+Environment collections are only activated for commands with `usesEnvironment: true`.
+Environment-independent commands do not retrieve environment-specific collection credentials.
+A same-name environment collection replaces the repository collection instead of merging
+provider routes or selectors. Explicit `secrets.items` entries remain the highest-precedence
+override.
+
+You can use `provider: auto` instead of `provider: env` in the production collection
+above without changing its filters, logical names or command requirements. Automatic
+secret provider selection uses the execution runtime; it does not select or activate
+the production environment. Existing environment-selection precedence and command
+opt-in rules still apply. See [automatic collection routing](secret-collections.md#automatic-routing).
 
 Collection prefix/include filters control only which values Rexo imports; they do not sanitize the process environment or prevent child processes from inheriting unrelated ambient variables. Treat provider permissions as the authorization boundary, and use non-environment-backed providers when source credentials must not be inherited by child processes.
 

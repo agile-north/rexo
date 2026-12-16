@@ -18,6 +18,7 @@ public static class RuntimeCapabilityCatalog
         "policy.sources.v1",
         "runtime.parity.artifact-provider.v1",
         "runtime.parity.version-provider.v1",
+        "secrets.routing.auto.v1",
         "diagnostics.capabilities-command.v1",
     ];
 

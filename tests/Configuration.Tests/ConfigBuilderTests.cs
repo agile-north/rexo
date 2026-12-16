@@ -127,6 +127,57 @@ public sealed class ConfigBuilderTests
     }
 
     [Fact]
+    public void MergePolicyIntoEffectiveConfigAppliesEnvironmentAndOptionalMemberDefaults()
+    {
+        var config = new RepoConfig("app", [], [])
+        {
+            Runtime = new RepoRuntimeConfig
+            {
+                Environment = new RepoRuntimeEnvironmentConfig(Inherit: false, Allow: []),
+            },
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = new()
+                    {
+                        Include = ["APP_REQUIRED", "APP_OPTIONAL"],
+                        Optional = [],
+                    },
+                },
+            },
+        };
+        var policy = new PolicyConfig
+        {
+            Runtime = new RepoRuntimeConfig
+            {
+                Environment = new RepoRuntimeEnvironmentConfig(
+                    LoadFiles: false,
+                    Inherit: false,
+                    Allow: ["APP_POLICY"]),
+            },
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = new()
+                    {
+                        Include = ["APP_REQUIRED", "APP_OPTIONAL"],
+                        Optional = ["APP_OPTIONAL"],
+                    },
+                },
+            },
+        };
+
+        var effective = ConfigBuilder.MergePolicyIntoEffectiveConfig(config, policy);
+
+        Assert.False(effective!.Runtime!.Environment!.LoadFiles);
+        Assert.False(effective.Runtime.Environment.Inherit);
+        Assert.Empty(effective.Runtime.Environment.Allow!);
+        Assert.Empty(effective.Secrets!.Collections!["application"].Optional!);
+    }
+
+    [Fact]
     public async Task LoadPoliciesFromSourcesAsyncMergesMultipleSourcesInOrder()
     {
         var dir = Path.Join(Path.GetTempPath(), $"rexo-policy-multi-{Guid.NewGuid():N}");

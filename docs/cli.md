@@ -53,7 +53,17 @@ Inspection is not command execution. It can still load config and policy sources
 | `rx restore` | Verify locked policy sources without refreshing |
 | `rx --environment <name> promote <manifest>` | Promote one verified local file artifact; not remote deployment |
 
-See [configuration reference](configuration/README.md), [secrets](configuration/secrets.md), [secret collections](configuration/secret-collections.md) and [environments](configuration/environments.md) for details. `rx config resolved` without provenance is not a guarantee that all sensitive configuration values are redacted; handle results as potentially sensitive.
+See [configuration reference](configuration/README.md), [secrets](configuration/secrets.md), [secret collections](configuration/secret-collections.md), [environments](configuration/environments.md), and the [AWX and Ansible integration guide](integrations/ansible.md) for details. `rx config resolved` without provenance is not a guarantee that all sensitive configuration values are redacted; handle results as potentially sensitive.
+
+For opt-in `provider: auto`, `rx config explain` retains the authored directive.
+Secret doctor and preflight report the detected runtime and preferred provider for
+an applicable automatic route; successful results identify the actual provider/source.
+A preferred provider is not evidence that the automatic route was attempted (an earlier
+explicit candidate may have succeeded). These commands actively resolve secrets;
+`rx check` instead validates automatic collection configuration without retrieving
+values. Automatic collection routes require a prefix or non-empty include. See
+[automatic individual routing](configuration/secrets.md#automatic-runtime-backed-routing)
+and [automatic collection routing](configuration/secret-collections.md#automatic-routing).
 
 ## Initialization
 
@@ -104,10 +114,16 @@ Configured options support `--name value` and `--name=value`; declared boolean o
 | Command missing or unexpected | `rx list --include-hidden`, `rx explain <command>`, `rx config sources` |
 | Invalid or unexpected config | `rx check`, `rx config explain <path>`, schema validation |
 | Wrong environment | `rx environment resolve --json` |
+| AWX/Ansible identity or metadata missing | `rx doctor`; verify the process marker and metadata validation rules in the [metadata bridge](integrations/ansible.md#explicit-execution-context) on the actual execution host |
 | Remote policy hash mismatch | Review the changed source; use `rx update` deliberately, then `rx restore` |
 | Version differs from expectation | `rx config explain versioning.provider`, [versioning](configuration/versioning.md) |
 | Tool or credential unavailable | `rx doctor`, `rx check`, provider-specific docs; use secret preflight only when appropriate |
 | Collection member missing or provider unavailable | `rx secrets doctor`, `rx secrets preflight`, [collection diagnostics](configuration/secret-collections.md#security-and-diagnostics) (active diagnostics may contact providers) |
+| Ambient variable missing from a run step | `rx config explain runtime.environment`; inspect `inherit`, `allow`, and native/container [environment rules](configuration/runtime.md#environment-sources-and-precedence) |
+| Repository dotenv values missing | Inspect `runtime.environment.loadFiles` and the repository file paths; see [runtime properties](configuration/runtime.md#properties-and-defaults) |
+| Secret resolves but the application cannot access it | Check `mapToEnv`/`mapToEnvs`, the logical name, and [secret exposure](configuration/secrets.md#secret-resolution-and-run-step-environments); provider bootstrap credentials are not automatically forwarded to restricted steps |
+| Optional collection member fails preflight | Check for a present but unusable value, invalid effective filters, provider failure or a command-required logical name; see [optional members](configuration/secret-collections.md#optional-collection-members) |
+| Windows container environment collision | Rename case-colliding variables or use the same value; see [container environment handling](configuration/containerized-run.md#environment-inheritance) |
 | Push skipped or blocked | `rx plan --push` when available, inspect push gates and [CI publication outputs](configuration/ci-output-emission.md) |
 | Verified output changed or missing | Recheck the original build evidence and [handoff constraints](guides/verified-handoffs.md); do not bypass verification |
 

@@ -26,6 +26,13 @@ public sealed class SourceBranchResolverTests
         "BUILD_SOURCEBRANCH",
         "BUILD_REASON",
         "CI",
+        "REXO_AUTOMATION_CONTEXT",
+        "REXO_AUTOMATION_JOB_ID",
+        "REXO_AUTOMATION_RUN_NUMBER",
+        "REXO_AUTOMATION_JOB_NAME",
+        "REXO_AUTOMATION_WORKFLOW_NAME",
+        "REXO_AUTOMATION_ACTOR",
+        "REXO_AUTOMATION_JOB_URL",
     ];
 
     [Fact]
@@ -109,6 +116,54 @@ public sealed class SourceBranchResolverTests
 
             Assert.Null(result.Branch);
             Assert.Equal("unresolved", result.Source);
+        }
+        finally
+        {
+            RestoreEnvironment(originals);
+        }
+    }
+
+    [Fact]
+    public async Task ResolveDoesNotTrustLocalGitBranchForAwxContext()
+    {
+        var originals = CaptureEnvironment();
+        try
+        {
+            ClearEnvironment();
+            Environment.SetEnvironmentVariable("REXO_AUTOMATION_CONTEXT", "awx");
+
+            var result = await SourceBranchResolver.ResolveAsync(
+                CreateConfig(),
+                explicitSourceBranch: null,
+                Path.GetTempPath(),
+                CancellationToken.None);
+
+            Assert.Null(result.Branch);
+            Assert.Equal("unresolved", result.Source);
+        }
+        finally
+        {
+            RestoreEnvironment(originals);
+        }
+    }
+
+    [Fact]
+    public async Task ResolveUsesExplicitSourceBranchForAwxContext()
+    {
+        var originals = CaptureEnvironment();
+        try
+        {
+            ClearEnvironment();
+            Environment.SetEnvironmentVariable("REXO_AUTOMATION_CONTEXT", "awx");
+
+            var result = await SourceBranchResolver.ResolveAsync(
+                CreateConfig(),
+                explicitSourceBranch: "refs/heads/release/1.2",
+                Path.GetTempPath(),
+                CancellationToken.None);
+
+            Assert.Equal("release/1.2", result.Branch);
+            Assert.Equal("cli", result.Source);
         }
         finally
         {

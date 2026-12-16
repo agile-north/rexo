@@ -273,6 +273,10 @@ public static class BuiltinCommandRegistration
         {
             checks.Add(("ci", true, $"Running in CI ({ciInfo.Provider})"));
         }
+        else if (ciInfo.Provider is not null)
+        {
+            checks.Add(("automation", true, $"Running under {ciInfo.Provider} (not CI)"));
+        }
 
         var allPassed = checks.All(c => c.Passed);
         var lines = checks.Select(c => $"  [{(c.Passed ? "OK" : "FAIL")}] {c.Name}: {c.Detail ?? "ok"}");
@@ -341,7 +345,7 @@ public static class BuiltinCommandRegistration
                         ? configuredName
                         : null;
                     environmentName = string.IsNullOrWhiteSpace(environmentName) ? "VERSION" : environmentName;
-                    var fileEnvironment = RepositoryEnvironmentFiles.Load(workingDirectory);
+                    var fileEnvironment = RepositoryEnvironmentFiles.Load(workingDirectory, config.Runtime?.Environment?.LoadFiles != false);
                     var hasEnvironmentValue =
                         !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(environmentName)) ||
                         fileEnvironment.TryGetValue(environmentName, out var fileValue) &&
@@ -474,7 +478,7 @@ public static class BuiltinCommandRegistration
                     continue;
                 }
 
-                var credentials = ConfigCommandLoader.GetCredentialChecks(artifact, workingDirectory, mappedSecrets);
+                var credentials = ConfigCommandLoader.GetCredentialChecks(artifact, workingDirectory, mappedSecrets, config.Runtime?.Environment?.LoadFiles != false);
                 if (credentials.Count == 0)
                 {
                     findings.Add(new CheckFinding(
@@ -551,6 +555,20 @@ public static class BuiltinCommandRegistration
         }
 
         var secrets = config?.Secrets;
+        if (secrets?.Collections is { Count: > 0 })
+        {
+            using var resolver = new ConfigSecretResolver(
+                config!, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+                SecretProviderRegistry.CreateDefault());
+            if (resolver.HasAutomaticCollectionRoutes())
+            {
+                foreach (var error in resolver.ValidateCollectionConfigurations())
+                {
+                    findings.Add(new CheckFinding("secrets.configuration.invalid", "error", error.Message));
+                }
+            }
+        }
+
         if (secrets?.Items?.Any(item => item.Value.Required ?? secrets.Defaults?.Required ?? true) == true)
         {
             findings.Add(new CheckFinding(
@@ -1374,7 +1392,7 @@ public static class BuiltinCommandRegistration
         }
 
         var fileEnvironment = resolveProviders
-            ? RepositoryEnvironmentFiles.Load(invocation.WorkingDirectory)
+            ? RepositoryEnvironmentFiles.Load(invocation.WorkingDirectory, config.Runtime?.Environment?.LoadFiles != false)
             : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         using var resolver = new ConfigSecretResolver(config!, fileEnvironment, SecretProviderRegistry.CreateDefault());
         IReadOnlyList<RexoError> passiveErrors = resolveProviders
@@ -1429,6 +1447,13 @@ public static class BuiltinCommandRegistration
                     $"templates={(exposeInTemplates ? "yes" : "no")}",
                     $"source={source}",
                 };
+                var automaticProvider = resolver.DescribeAutomaticItemProvider(definition);
+                if (automaticProvider is not null)
+                {
+                    details.Add("automaticRoute=auto");
+                    details.Add($"runtime={resolver.DetectedSecretRuntime}");
+                    details.Add($"automaticProvider={automaticProvider}");
+                }
 
                 var mappedEnvironmentNames = resolved && metadata!.Mappings is { Count: > 0 }
                     ? metadata.Mappings
@@ -1473,6 +1498,13 @@ public static class BuiltinCommandRegistration
                         : (required ? "unavailable-required" : "unavailable-optional");
                 lines.Add($"  [{(!resolveProviders ? "INFO" : resolved && resolution!.Success ? "OK" : required && resolved ? "WARN" : "COLLECTION")}] {name}");
                 lines.Add($"       provider={provider}");
+                var automaticProvider = resolver.DescribeAutomaticCollectionProvider(collection);
+                if (automaticProvider is not null)
+                {
+                    lines.Add("       automaticRoute=auto");
+                    lines.Add($"       runtime={resolver.DetectedSecretRuntime}");
+                    lines.Add($"       automaticProvider={automaticProvider}");
+                }
                 lines.Add($"       providerRef={providerRef ?? "inline"}");
                 lines.Add($"       route={route}");
                 lines.Add($"       origin={(environmentSpecific ? "environment" : "repository")}");

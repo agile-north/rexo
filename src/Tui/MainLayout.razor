@@ -36,12 +36,7 @@
         get
         {
             var ci = CiDetector.Detect();
-            if (!ci.IsCi)
-            {
-                return "local";
-            }
-
-            return ci.Provider ?? "ci";
+            return ci.Provider ?? (ci.IsCi ? "ci" : "local");
         }
     }
 }

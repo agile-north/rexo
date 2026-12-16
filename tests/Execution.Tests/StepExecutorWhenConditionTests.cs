@@ -3,8 +3,10 @@ namespace Rexo.Execution.Tests;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using Rexo.Configuration.Models;
 using Rexo.Core.Abstractions;
 using Rexo.Core.Models;
+using Rexo.Execution.Secrets;
 using Rexo.Templating;
 
 /// <summary>
@@ -87,8 +89,23 @@ public sealed class StepExecutorWhenConditionTests
         {
             await File.WriteAllTextAsync(commandPath, """
                 @echo off
+                setlocal EnableDelayedExpansion
                 if /I "%~1"=="run" (
                     echo %*>>"%REXO_FAKE_DOCKER_LOG%"
+                    if defined REXO_EXPECTED_CONTAINER_SECRET (
+                        for %%A in (%*) do (
+                            set "arg=%%~A"
+                            echo(!arg!| findstr /C:",target=/run/secrets/deploy,readonly" >nul
+                            if not errorlevel 1 (
+                                set "source=!arg:type=bind,source=!"
+                                for /f "delims=," %%B in ("!source!") do set "source=%%B"
+                                set /p "actual="<"!source!"
+                                if not "!actual!"=="%REXO_EXPECTED_CONTAINER_SECRET%" exit /b 1
+                                set "verified=1"
+                            )
+                        )
+                        if not defined verified exit /b 1
+                    )
                     echo container-run-ok
                 )
                 exit /b 0
@@ -99,6 +116,20 @@ public sealed class StepExecutorWhenConditionTests
             await File.WriteAllTextAsync(commandPath, """
                 #!/bin/sh
                 printf '%s\n' "$*" >>"$REXO_FAKE_DOCKER_LOG"
+                if [ -n "$REXO_EXPECTED_CONTAINER_SECRET" ] && [ "$1" = run ]; then
+                    verified=
+                    for arg do
+                        case "$arg" in
+                            *,target=/run/secrets/deploy,readonly)
+                                source=${arg#type=bind,source=}
+                                source=${source%%,target=*}
+                                [ "$(cat "$source")" = "$REXO_EXPECTED_CONTAINER_SECRET" ] || exit 1
+                                verified=1
+                                ;;
+                        esac
+                    done
+                    [ "$verified" = 1 ] || exit 1
+                fi
                 exit 0
                 """);
             File.SetUnixFileMode(
@@ -814,13 +845,15 @@ public sealed class StepExecutorWhenConditionTests
     }
 
     [Theory]
-    [InlineData("bridge")]
-    [InlineData("host")]
-    public async Task ContainerRunUsesReadOnlyMountsAndNetworkAndCleansSecretFile(string network)
+    [InlineData("bridge", false)]
+    [InlineData("host", false)]
+    [InlineData("bridge", true)]
+    public async Task ContainerRunUsesReadOnlyMountsAndNetworkAndCleansSecretFile(string network, bool automatic)
     {
         await ContainerEnvMutationGate.WaitAsync();
         var originalDockerCommand = Environment.GetEnvironmentVariable("REXO_DOCKER_COMMAND");
         var originalFakeDockerLog = Environment.GetEnvironmentVariable("REXO_FAKE_DOCKER_LOG");
+        var originalExpectedSecret = Environment.GetEnvironmentVariable("REXO_EXPECTED_CONTAINER_SECRET");
         var repoDir = Path.Join(Path.GetTempPath(), $"rexo-container-mount-execution-{Guid.NewGuid():N}");
         Directory.CreateDirectory(repoDir);
         var (toolsDir, dockerCommandPath, logPath) = await CreateCrossPlatformFakeDockerAsync();
@@ -829,6 +862,8 @@ public sealed class StepExecutorWhenConditionTests
         {
             Environment.SetEnvironmentVariable("REXO_DOCKER_COMMAND", dockerCommandPath);
             Environment.SetEnvironmentVariable("REXO_FAKE_DOCKER_LOG", logPath);
+            Environment.SetEnvironmentVariable(
+                "REXO_EXPECTED_CONTAINER_SECRET", automatic ? "synthetic-container-secret" : null);
             var sourcePath = Path.Join(repoDir, "config.json");
             await File.WriteAllTextAsync(sourcePath, "{}");
             var step = new StepDefinition(
@@ -848,7 +883,22 @@ public sealed class StepExecutorWhenConditionTests
                     ]),
             };
 
-            using var executor = CreateExecutor(secretResolver: new StaticSecretResolver());
+            using var automaticResolver = new ConfigSecretResolver(
+                new RepoConfig("container-test", [], [])
+                {
+                    Secrets = new RepoSecretsConfig
+                    {
+                        Items = new Dictionary<string, RepoSecretConfig>
+                        {
+                            ["deployToken"] = new() { Provider = "auto", Env = "REXO_AUTO_CONTAINER_SECRET" },
+                        },
+                    },
+                },
+                new Dictionary<string, string> { ["REXO_AUTO_CONTAINER_SECRET"] = "synthetic-container-secret" },
+                SecretProviderRegistry.CreateDefault(),
+                new CiInfo(true, "github-actions", null, null, false));
+            using var executor = CreateExecutor(
+                secretResolver: automatic ? automaticResolver : new StaticSecretResolver());
             var result = await executor.ExecuteAsync(
                 step,
                 ExecutionContext.Empty(repoDir),
@@ -856,6 +906,11 @@ public sealed class StepExecutorWhenConditionTests
 
             Assert.True(result.Success, result.Outputs["stderr"]?.ToString());
             var dockerArgs = await File.ReadAllTextAsync(logPath);
+            if (automatic)
+            {
+                Assert.Equal("synthetic-container-secret", automaticResolver.ResolvedValues["deployToken"]);
+                Assert.DoesNotContain("synthetic-container-secret", dockerArgs, StringComparison.Ordinal);
+            }
             Assert.Contains($"--network {network}", dockerArgs, StringComparison.Ordinal);
             Assert.Contains(
                 $"type=bind,source={Path.GetFullPath(sourcePath)},target=/run/rexo/config,readonly",
@@ -881,6 +936,7 @@ public sealed class StepExecutorWhenConditionTests
         {
             Environment.SetEnvironmentVariable("REXO_DOCKER_COMMAND", originalDockerCommand);
             Environment.SetEnvironmentVariable("REXO_FAKE_DOCKER_LOG", originalFakeDockerLog);
+            Environment.SetEnvironmentVariable("REXO_EXPECTED_CONTAINER_SECRET", originalExpectedSecret);
             if (Directory.Exists(repoDir)) Directory.Delete(repoDir, true);
             if (Directory.Exists(toolsDir)) Directory.Delete(toolsDir, true);
             ContainerEnvMutationGate.Release();

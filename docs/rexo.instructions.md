@@ -20,6 +20,9 @@ single config file and run identically locally and in CI.
 - **CLI reference and command resolution**: https://github.com/agile-north/rexo/blob/release/next/docs/cli.md
 - **Full configuration reference**: https://github.com/agile-north/rexo/blob/release/next/docs/configuration/README.md
 - **Secret collections**: https://github.com/agile-north/rexo/blob/main/docs/configuration/secret-collections.md
+- **Runtime environment controls**: https://github.com/agile-north/rexo/blob/main/docs/configuration/runtime.md#runtimeenvironment
+- **Individual secrets and automatic routing**: https://github.com/agile-north/rexo/blob/release/next/docs/configuration/secrets.md
+- **AWX and Ansible integration**: https://github.com/agile-north/rexo/blob/main/docs/integrations/ansible.md
 - **Rexo schema** (all valid config fields with types): https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
 - **Policy schema** (all valid policy fields with types): https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/policy.schema.json
 - **Architecture overview**: https://github.com/agile-north/rexo/blob/release/next/docs/ARCHITECTURE.md
@@ -99,6 +102,7 @@ Each step uses exactly one of:
 | `{{args.<name>}}` | CLI positional argument mapped to its declared name |
 | `{{options.<name>}}` | CLI option flag |
 | `{{env.<VAR>}}` | Environment variable |
+| `{{secrets.<name>}}` | Template-exposed individual secret or collection member |
 | `{{version.semVer}}` | Resolved semantic version |
 | `{{steps.<id>.outputs.<key>}}` | Output from a completed step |
 
@@ -227,15 +231,23 @@ receipt and files, and apply all publication gates. See the [provider capability
 `rx check` does not build, publish, deploy, or resolve secret values. Use `rx secrets preflight`
 when you need to verify that required secret providers can currently resolve their values.
 
-### Secret collections
+## Secrets and automatic routing
 
-Use `secrets.collections` for bulk provider imports; use `secrets.items` for per-item selectors, aliases and cache policies. Both share the flat logical namespace.
+Use `secrets.items` for per-item selectors, aliases and cache policies; use
+`secrets.collections` for bulk imports. Both share a flat logical namespace.
+`auto` is an opt-in routing directive for items, collections and their explicit or
+inherited provider chains; the default remains `env`.
 
 ```yaml
 secrets:
+  defaults:
+    provider: auto
+  items:
+    publishingKey:
+      env: NUGET_API_KEY
+      mapToEnv: NUGET_API_KEY
   collections:
     application:
-      provider: env
       prefix: APP_
       stripPrefix: true
       mapToEnv: true
@@ -246,8 +258,151 @@ commands:
       - run: ./deploy.sh
 ```
 
-This fragment maps source `APP_API_KEY` to logical/runtime `API_KEY`. Mapping and template exposure (`exposeInTemplates: true`) independently default to false. Requiredness follows `secrets.defaults.required` (otherwise true). Env-backed collections require `prefix` or `include`. Provider-chain fallback is atomic; explicit items override collections, then active environment collections override repository collections. Prefer explicit includes for predictable candidate completeness; ambiguous collections may satisfy command requirements collectively. Do not assume a stripped prefix establishes exclusive ownership. Use `rx secrets doctor` and `rx secrets preflight` for active diagnostics, not passive inspection.
+This fragment maps source `APP_API_KEY` to logical/runtime `API_KEY`. Automatic
+routing prefers the matching provider for GitHub Actions, Azure DevOps and GitLab
+CI; `awx` for AWX; and `ansible` for standalone Ansible. Local, Bitbucket and
+unknown CI use `env`. CI and automation jobs must explicitly supply the selected
+environment variables. Runtime detection is not authorization and does not select
+deployment environments. Individual automatic routes use route `env`, route
+`selector`, item `env`, item `selector`, then logical name, in that order.
+
+An `optional` list may name included source members allowed to be absent; `include`
+alone remains all-required. Optional values are imported when present but are not
+synthesized when absent, and a required command consumer still fails if its
+logical secret is unresolved. A successful empty collection is accepted only
+when all effective included members are optional and terminates that provider
+chain; provider failures are never treated as empty success. A route's explicit
+`optional: []` clears collection-level optional members.
+
+For environment-backed collections, non-optional unusable values retain legacy
+missing-value handling; explicitly optional present blank values are invalid
+unless a usable dotenv fallback exists. Use source names in `optional`, not
+prefix-stripped logical names.
 
 For 1Password use `provider: 1password` and `selector: "<environment-id>"` with CLI 2.43.0 or later. Local authenticated retrieval and the response shape were live-verified. Service-account and Connect modes, non-concealed values, actual multiline/leading/trailing whitespace, and direct template rendering remain separately unverified.
 
 See the [canonical collection reference](https://github.com/agile-north/rexo/blob/main/docs/configuration/secret-collections.md) for supported providers, complete configuration options, consumer examples, execution scope and security. Do not invent collection fields or assume single-secret provider support implies collection support.
+
+### Runtime environment controls
+
+Use `runtime.environment` in repository configs or policies. Defaults are
+`loadFiles: true`, `inherit: true`, with `allow` omitted.
+
+```yaml
+runtime:
+  environment:
+    loadFiles: false
+    inherit: false
+    allow: [APP_REGION]
+```
+
+- `loadFiles: false` disables Rexo's automatic `.env` and `.rexo/.env` loading;
+  it does not disable ambient inheritance.
+- `inherit: false` restricts ambient native run-step variables and allows
+  containers to receive the explicitly selected names. Containers never
+  receive arbitrary ambient host variables. File loading remains independent.
+- `allow` is an array of unique portable environment variable names, valid only
+  with `inherit: false`. Native restricted steps retain available `PATH` and,
+  on Windows, `SystemRoot`, `COMSPEC`, `TEMP` and `TMP`.
+- Overlay order: applicable ambient values, essential native defaults, enabled
+  dotenv files (`.rexo/.env` wins), mapped secrets, Rexo-managed variables, then
+  explicit `container.env` for containers. Explicit host fallback uses native rules.
+- Properties merge field-by-field; child allowlists replace, `allow: []` clears,
+  and `inherit: true` without a child allowlist clears inherited allowlists.
+- Native names follow host casing. Container names are case-sensitive; Windows
+  rejects case-colliding container names with different values.
+
+Prefer explicit secret mappings for application credentials. Providers and
+Rexo-managed tools retain their own environment, so bootstrap credentials are
+not automatically passed to restricted steps. Template lookups still see Rexo's
+process environment and may differ from the run-step environment. Do not
+interpolate credentials into command text. These settings are not a sandbox:
+accessible files, application dotenv loading, container image variables and
+mounts remain accessible.
+
+Use the [runtime reference](https://github.com/agile-north/rexo/blob/main/docs/configuration/runtime.md#runtimeenvironment)
+for complete precedence and limitations, and consult documentation matching the
+installed Rexo release.
+
+For a collection with explicit local preference and automatic fallback:
+
+```yaml
+secrets:
+  collections:
+    application:
+      providerChain:
+        - provider: 1password
+          selector: "<environment-id>"
+          runtime: local
+          include: [API_KEY, DATABASE_PASSWORD]
+        - provider: auto
+          prefix: APP_
+          stripPrefix: true
+          include: [APP_API_KEY, APP_DATABASE_PASSWORD]
+      mapToEnv: true
+```
+
+These are configuration fragments. For complete files include the required schema
+metadata and repository name. Collection rules:
+
+- Environment-backed routes, including `auto`, require a prefix or non-empty include.
+- Collection mapping and template exposure independently default to false;
+  requiredness inherits `secrets.defaults.required` (otherwise true).
+- Fallback is atomic: never combine incomplete candidates. Configure equivalent
+  logical membership for predictable fallback.
+- Explicit items override active environment collections, which override repository
+  collections. A same-name environment collection replaces its repository definition.
+  Use `usesEnvironment: true` for environment-specific activation. Ambiguous
+  collections may collectively satisfy command requirements; a stripped prefix
+  does not establish exclusive ownership.
+- `stopOnFirstError` stops after a failed applicable authored route.
+  `fallbackToEnvironment: false` disables only the implicit individual fallback,
+  not an explicit `env` or `auto` route. Collections have no implicit env fallback.
+
+External stores require explicit provider selection; do not use `type: auto`
+in named provider definitions. Configure external authentication on the named
+provider and provider-specific settings on that named provider or the explicit
+collection route. Automatic retrieval does not forward unrelated settings or auth;
+do not configure remote modes on automatic routes. Selected environment `op://`
+references use the existing implicit 1Password mechanism, with isolated settings
+for automatic individual resolution. A failed selected process reference does
+not fall through to a file or get retried by an equivalent implicit fallback.
+
+For Developer Environments use `provider: 1password`, an Environment ID as
+`selector` and CLI 2.43.0 or later. Local authenticated retrieval and the response
+shape were live-verified; service-account and Connect modes, non-concealed values,
+actual multiline/leading/trailing whitespace and direct template rendering remain
+separately unverified.
+
+Use `rx config explain` for authored routing, `rx check` for passive validation
+and `rx secrets doctor` / `rx secrets preflight` for active resolution. The
+preferred automatic provider in diagnostics is not necessarily the actual
+resolved provider/source. Do not print secret values or assume filters isolate
+the ambient environment. See the canonical [secrets](https://github.com/agile-north/rexo/blob/release/next/docs/configuration/secrets.md)
+and [collection](https://github.com/agile-north/rexo/blob/release/next/docs/configuration/secret-collections.md)
+references for full configuration and capability details.
+
+### AWX and Ansible
+
+- Establish context explicitly in the process environment: `REXO_AUTOMATION_CONTEXT=awx` or
+  `REXO_AUTOMATION_CONTEXT=ansible`. AWX is CI; standalone Ansible is non-CI. Existing named CI
+  providers take precedence, and generic CI remains CI when an Ansible marker is present.
+- Runtime selectors include `awx` and `ansible`; `ci` includes AWX and `local` includes standalone
+  Ansible. Provider identity is independent: `provider: awx` or `provider: ansible` reads
+  explicitly supplied environment values and does not require the matching context marker.
+- The AWX/Ansible individual providers read process variables; their collections also use repository
+  environment files and existing environment-backed `op://` handling. Individual environment fallback
+  is governed by `fallbackToEnvironment`. Collections require a prefix or explicit include list.
+  Never import the entire ambient environment.
+- Keep Git branch metadata, `REXO_SOURCE_BRANCH`, and `REXO_ENVIRONMENT` independent. AWX project
+  or inventory metadata does not select a source branch or deployment environment.
+- The context marker is not authorization, and repository environment files cannot activate the
+  parent invocation's context. Use the existing `--json-file` result and run-manifest sidecar. AWX workflow artifacts require
+  playbook-owned `set_stats`; generic stdout emission is not workflow artifact propagation.
+- Treat AWX/Ansible metadata as untrusted descriptive data, not shell syntax or authorization.
+  Rexo's conservative metadata filter is defense in depth, not shell escaping; do not interpolate
+  retained values into executable shell text without target-specific validation or quoting.
+- Automatic routing selects only the registered environment-backed aliases based on the detected
+  context; it does not enumerate AWX credentials or decrypt Ansible Vault data. There is no AWX API
+  or Ansible playbook execution management. Follow the [canonical integration guide](https://github.com/agile-north/rexo/blob/main/docs/integrations/ansible.md)
+  rather than inventing configuration fields.

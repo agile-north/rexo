@@ -11,6 +11,7 @@ In a Git repository, save the following as `.rexo/rexo.yaml` (or merge the relev
 ```yaml
 $schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
 schemaVersion: "1.0"
+name: secret-collections-demo
 secrets:
   collections:
     application:
@@ -46,7 +47,17 @@ Remove-Item Env:REXO_DEMO_SOURCE_APP_API_KEY
 
 The source name `REXO_DEMO_SOURCE_APP_API_KEY` becomes `APP_API_KEY` after prefix removal. Only the logical name is used by the command. This is a synthetic example; do not commit credentials to repository configuration.
 
-For existing 1Password users, the same command and script can consume a Developer Environment containing `APP_API_KEY` instead. Change only the collection provider and selector (remove the source prefix and prefix stripping).
+To try automatic routing, change `provider: env` to `provider: auto` and repeat the
+same commands with the synthetic source variable set. Locally the selected provider
+is `env`. In GitHub Actions, Azure DevOps and GitLab CI the matching environment-backed
+provider is preferred; AWX selects `awx`, and standalone Ansible selects `ansible`.
+The same logical member and script are used in each case; the job must supply the
+source variable.
+
+For existing 1Password users, the same command and script can consume a Developer
+Environment containing `APP_API_KEY` instead. Change the provider to `1password`,
+set the Environment ID as `selector` and remove the source prefix and prefix stripping.
+See [1Password Developer Environments](#1password-developer-environments).
 
 ## Configuration reference
 
@@ -54,28 +65,30 @@ Collections can be declared under repository or policy `secrets.collections`, or
 
 | Property | Type | Default | Purpose |
 | --- | --- | --- | --- |
-| `provider` | string | Inherited provider selection | Inline provider type. |
+| `provider` | string | Inherited provider selection | Inline provider type or opt-in `auto` routing. |
 | `providerRef` | string | Unset | Reference to `secrets.providers.<name>`; reuse named provider settings and authentication. |
-| `providerChain` | array of routes | Inherited default chain, if any | Ordered runtime-aware candidates. |
+| `providerChain` | array of routes | Inherited default chain, if any | Ordered runtime-aware candidates; may include `provider: auto`. |
 | `selector` | string | Unset | Provider-specific collection identifier; required for 1Password. |
 | `prefix` | string | Unset | Select source names beginning with this prefix. |
 | `stripPrefix` | boolean | `false` | Remove the matching prefix from selected logical names; requires a prefix. |
-| `include` | array of strings | Unset | Select explicit source names; all effective included members must exist. |
+| `include` | array of strings | Unset | Select explicit source names; effective members must exist unless listed in `optional`. |
+| `optional` | array of strings | Unset | Included source names allowed to be absent. |
 | `exclude` | array of strings | Unset | Remove source names from the selection. |
-| `required` | boolean | `secrets.defaults.required`, otherwise `true` | Require a successfully resolved, non-empty collection. |
+| `required` | boolean | `secrets.defaults.required`, otherwise `true` | Require successful collection resolution and all non-optional included members. |
 | `mapToEnv` | boolean | `false` | Map imported values to same-name runtime environment variables. |
 | `exposeInTemplates` | boolean | `false` | Make imported members available as `{{secrets.NAME}}`. |
 | `stopOnFirstError` | boolean | `secrets.defaults.stopOnFirstError`, otherwise `false` | Stop after the first applicable candidate failure instead of trying another candidate. |
-| `settings` | object | Unset | Provider-specific settings; override named provider settings. |
+| `settings` | object | Unset | Shared collection settings; override named provider settings for explicit providers. |
 
 Specify at most one of `provider`, `providerRef` and `providerChain`. If none is specified, Rexo uses the applicable `secrets.defaults.providerChain`, then `secrets.defaults.provider`, then `env`. The collection does not inherit individual-secret selectors from the default chain. Individual-secret `cache`, `mapToEnvs`, `env` and `fallbackToEnvironment` are not collection properties. Collection results are execution-scoped snapshots, not individual cache entries.
 
-Each `providerChain` route requires exactly one of `provider` and `providerRef`. Routes support `selector`, `runtime`, `prefix`, `stripPrefix`, `include`, `exclude` and `settings` overrides. Runtime values are `any` (default), `local`, `ci`, `unknown`, `github-actions`, `azure-devops`, `gitlab-ci` and `bitbucket-pipelines`. Runtime selectors do not imply the existence of a matching secret provider. Settings merge from named provider to collection to route; route filters replace their collection counterparts, including an explicit `stripPrefix: false`.
+Each `providerChain` route requires exactly one of `provider` and `providerRef`. Routes support `selector`, `runtime`, `prefix`, `stripPrefix`, `include`, `optional`, `exclude` and `settings` overrides. Runtime values are `any` (default), `local`, `ci`, `unknown`, `github-actions`, `azure-devops`, `gitlab-ci`, `bitbucket-pipelines`, `awx` and `ansible`. `ci` includes AWX, while `local` includes standalone Ansible. Exact `awx` and `ansible` selectors match only their explicitly selected contexts. Runtime identity does not imply the existence of a matching secret provider; provider identity and runtime selector are independent. Exact and broad routes may both apply, with declared provider-chain order authoritative. Settings merge from named provider to collection to route; automatic routes have separate [settings rules](#automatic-routing). Route filters replace their collection counterparts, including explicit `stripPrefix: false` or `optional: []`.
 
 ## Provider capabilities
 
 | Provider | Individual secrets | Collections | Collection source / requirements |
 | --- | --- | --- | --- |
+| `auto` (routing) | Yes | Yes | Selects an eligible runtime-backed provider; filter required. |
 | `env` | Yes | Yes | Process and repository environment files; `prefix` or `include` required. |
 | `1password` | Yes | Yes | Developer Environment ID or name; `op` CLI 2.43.0 or newer. |
 | `exec` | Yes | Yes | Command returning a JSON object of strings; `settings.command` required. |
@@ -83,10 +96,138 @@ Each `providerChain` route requires exactly one of `provider` and `providerRef`.
 | `azure-devops` | Yes | Yes | Variables explicitly provided to the process or environment files; filter required. |
 | `gitlab-ci` | Yes | Yes | Variables explicitly provided to the process or environment files; filter required. |
 | `gitlab` (env mode) | Yes | Yes | Same environment-backed behavior; filter required. |
+| `awx` | Yes | Yes | Individual: process variables. Collections: process and repository environment files; filter required. |
+| `ansible` | Yes | Yes | Individual: process variables. Collections: process and repository environment files; filter required. |
 | `gitlab` (variables API) | Yes | No | Use individual secrets or an explicit supported collection provider. |
 | `gitlab` (vault mode) | Yes | No | Use individual secrets or an explicit supported collection provider. |
 
-CI aliases do not enumerate a CI service's remote secret store. The workflow must explicitly expose the needed variables to the Rexo process. A provider that supports single-secret resolution does not necessarily support collection resolution.
+CI and automation aliases do not enumerate a remote credential store. The workflow must explicitly expose the needed variables to the Rexo process. A provider that supports single-secret resolution does not necessarily support collection resolution. See the [AWX and Ansible integration guide](../integrations/ansible.md) for context activation and credential injection.
+
+### Automatic routing
+
+Use the following fragment to inherit automatic selection for both items and collections:
+
+```yaml
+runtime:
+  environment:
+    loadFiles: false
+    inherit: false
+    allow: [APP_REGION]
+
+secrets:
+  defaults:
+    provider: auto
+  collections:
+    application:
+      prefix: APP_
+      stripPrefix: true
+      include: [APP_API_KEY, APP_REGION]
+      optional: [APP_REGION]
+      mapToEnv: true
+```
+
+`APP_API_KEY` is required while `APP_REGION` may be absent. The allowlist only
+exposes the named ambient variable to restricted child processes; mapped collection
+members are handled independently by Rexo's secret resolver.
+
+`auto` is opt-in; the unchanged default is `env`. It is a routing directive rather than
+a provider definition, and must not be used as `secrets.providers.<name>.type`. It can
+also appear on a collection or in an explicit or inherited provider chain. Each automatic
+collection route needs an effective `prefix` or non-empty `include`; `exclude` alone is
+not a sufficient import boundary.
+
+| Runtime | Preferred provider |
+| --- | --- |
+| GitHub Actions | `github-actions` |
+| Azure DevOps | `azure-devops` |
+| GitLab CI | `gitlab-ci` |
+| AWX | `awx` |
+| Standalone Ansible | `ansible` |
+| Local, Bitbucket Pipelines, other or unknown CI | `env` |
+
+If the preferred provider is unavailable or lacks collection capability, `auto` selects
+`env` before retrieval. The built-in CI collection providers and `env` use the same
+environment collection implementation, including repository environment files.
+An incomplete automatic environment candidate is therefore not retried against the
+same source just under a different provider name. The next distinct authored route
+may be attempted according to the existing fallback policy. No secret retrieval is
+performed merely to detect a runtime.
+
+Automatic routing never infers 1Password, GitLab API/Vault, or `exec` configuration.
+Explicitly selected environment values containing `op://` references still use the
+existing implicit 1Password resolution mechanism. Runtime identity is not authorization
+and does not select a deployment environment. Environment-specific collections still
+require normal activation.
+
+#### Explicit preference with automatic fallback
+
+This fragment tries a local Developer Environment before the automatic route.
+Each candidate independently supplies the same required logical members:
+
+```yaml
+secrets:
+  collections:
+    application:
+      providerChain:
+        - provider: 1password
+          selector: "<environment-id>"
+          runtime: local
+          include: [API_KEY, DATABASE_PASSWORD]
+
+        - provider: auto
+          prefix: APP_
+          stripPrefix: true
+          include: [APP_API_KEY, APP_DATABASE_PASSWORD]
+
+      mapToEnv: true
+```
+
+The local route already uses logical names `API_KEY` and `DATABASE_PASSWORD`.
+The automatic route removes `APP_` from its source names to produce the same
+logical members. The local route is skipped in CI. A successful local candidate
+prevents the automatic route from running; an incomplete local candidate is
+discarded before fallback. An unrestricted external collection does not inherently
+guarantee equivalent logical membership.
+
+Route-specific filters replace the collection's filters, including an explicit
+`stripPrefix: false`. Automatic routes use these filters instead of external
+collection selectors. `stopOnFirstError` applies to the authored route order;
+invalid configuration, unsupported explicit collection capabilities, unsafe
+mappings and cancellation are not recoverable fallback cases. Required-member
+ownership and active-environment precedence are unchanged.
+
+#### Settings and authentication
+
+For heterogeneous chains, prefer named providers for external authentication
+and named-provider or explicit collection-route settings for provider-specific
+options. Explicit collection routes retain the existing named-provider,
+collection and route settings merge order.
+
+Automatic environment retrieval does not forward provider-specific settings or
+authentication. In particular:
+
+- Shared collection settings remain available to explicit candidates, but are
+  not forwarded to an automatic route in a chain.
+- For an explicit `provider: auto` collection, or a chain entry with
+  `provider: auto`, omit provider-specific settings. An explicitly supplied
+  non-empty `mode` other than `env` is invalid (including `api` and `vault`).
+  `mode: env` is accepted but does not activate any special provider mode.
+- An inherited automatic default does not use shared external-provider settings.
+- To retrieve from a remote store, explicitly select its supported provider and
+  configure its authentication and selector.
+
+For example, an explicit `exec` route may use shared collection settings such as
+`command` and `valuePath` without those settings being passed to its subsequent
+automatic fallback. Prefer moving such options to the explicit route when possible.
+
+Use `rx config explain secrets.collections.application` to inspect authored configuration,
+and `rx secrets doctor` or `rx secrets preflight` for active resolution. Diagnostics show
+the applicable automatic directive, runtime and preferred concrete provider, even if
+an earlier explicit route succeeds. A successful result identifies its actual provider
+and source. Do not interpret the preferred provider as proof of retrieval. If validation reports missing filters, add a
+prefix or include list. If members are missing, check source names, exclusions and
+runtime-specific exposure. Filters limit imported logical secrets; they do not sanitize
+the ambient environment inherited by child processes.
 
 ## Provider examples
 
@@ -109,6 +250,42 @@ secrets:
 This example assumes the default provider is `env`. If you change the global provider default, specify `provider: env` explicitly. Process values take precedence over non-empty file-backed values (see [template environment sources](templates.md#template-variable-source)). Prefix or include is mandatory for environment-backed providers; importing the entire ambient process environment as a collection is not supported.
 
 A selected environment-backed value beginning with `op://` is resolved through the existing implicit 1Password single-secret mechanism; a non-environment provider's returned string is not recursively interpreted as an `op://` reference.
+
+### Isolated run steps with provider-backed mappings
+
+The provider resolves in Rexo's environment. Of the selected collection members,
+only mapped values reach the run-step environment through that collection;
+native essential variables and Rexo-managed values also remain available:
+
+```yaml
+runtime:
+  environment:
+    loadFiles: false
+    inherit: false
+    allow: []
+secrets:
+  collections:
+    application:
+      provider: 1password
+      selector: "<environment-id>"
+      include: [APP_API_KEY, APP_DEPLOY_REGION]
+      optional: [APP_DEPLOY_REGION]
+      mapToEnv: true
+commands:
+  deploy:
+    requiredSecrets: [APP_API_KEY]
+    steps:
+      - run: ./deploy.sh
+```
+
+The provider's bootstrap credentials remain available to the provider but are
+not forwarded to the isolated application unless separately allowed or mapped.
+An absent `APP_DEPLOY_REGION` is not mapped by the collection. Other permitted
+sources could independently supply that name.
+`APP_API_KEY` remains required by the command; if it is unavailable, preflight
+fails. This limits the materialized run-step environment, not the authority of
+trusted commands: accessible files, application-loaded dotenv files, container
+image variables and mounts remain available.
 
 ### 1Password Developer Environments
 
@@ -155,7 +332,9 @@ This example assumes the Vault CLI is installed and authenticated and that the s
 
 ### CI and local provider chains
 
-Use one logical collection for local development and CI without duplicating consumers:
+Use one logical collection for local development and CI without duplicating consumers.
+This example deliberately uses an explicit `env` route restricted to CI. For an
+automatic route that can also fall back locally, see [automatic routing](#automatic-routing):
 
 ```yaml
 secrets:
@@ -182,7 +361,11 @@ For GitHub Actions, explicitly map the repository or environment secrets into th
   run: rx publish
 ```
 
-For Azure Pipelines and GitLab CI, likewise expose the selected variables to the process. The `env` route above works across CI providers. Do not pass secret values as command-line arguments.
+For Azure Pipelines and GitLab CI, likewise expose the selected variables to the process.
+The `env` route above works across CI providers. It may be replaced with `provider: auto`
+while retaining `runtime: ci` if runtime-specific provider attribution is desired.
+Neither route enumerates the CI platform's remote credentials. Do not pass secret
+values as command-line arguments.
 
 ## Filtering and logical names
 
@@ -196,15 +379,89 @@ Rexo applies source-name filters before transforming names:
 
 For example, `prefix: APP_`, `include: [APP_API_KEY, APP_DATABASE_PASSWORD, APP_UNUSED]`, `exclude: [APP_UNUSED]` and `stripPrefix: true` require the source members `APP_API_KEY` and `APP_DATABASE_PASSWORD` and import `API_KEY` and `DATABASE_PASSWORD`.
 
-Filters are literal names or prefixes, not glob patterns. Omit unused lists; empty lists, duplicates, blank names and control characters are invalid. Source matching is case-sensitive except for environment-backed sources on Windows. Logical names are case-insensitive across the entire Rexo secret namespace. Empty/whitespace-only selected values are rejected; valid values are not intentionally trimmed. A candidate with no usable members is incomplete.
+Filters are literal names or prefixes, not glob patterns. Omit unused lists;
+empty include/exclude lists, duplicates, blank names and control characters are
+invalid. Source matching is case-sensitive except for environment-backed sources
+on Windows. Logical names are case-insensitive across the entire Rexo secret
+namespace. Valid values are not intentionally trimmed.
+
+Environment-backed collections ignore unusable (empty or whitespace-only) values
+for members not explicitly marked optional, preserving legacy behavior. An
+included required member with no usable value still makes the candidate incomplete.
+For explicitly optional members, see [optional collection members](#optional-collection-members).
+Other providers' present empty or whitespace-only selected values remain invalid.
 
 For runtime mappings, use portable names beginning with a letter or underscore and containing only ASCII letters, digits and underscores. Template-exposed names cannot contain dots, braces or pipes. Rexo rejects reserved runtime mappings (including `REXO`/`REXO_*`, the configured CI output prefix and configured source-branch variable).
 
+## Optional collection members
+
+Use `optional` to relax completeness for selected source names without making
+the entire collection optional:
+
+```yaml
+secrets:
+  collections:
+    application:
+      provider: env
+      prefix: APP_
+      stripPrefix: true
+      include: [APP_API_KEY, APP_REGION]
+      optional: [APP_REGION]
+      mapToEnv: true
+```
+
+`APP_API_KEY` must resolve; `APP_REGION` may be absent. The logical/runtime names
+are `API_KEY` and `REGION`. The optional list uses source names, not transformed
+logical names. Entries must be unique and belong to the effective `include`
+list after prefix and exclude filters. Validate against each route's effective
+filters. A route's `optional` list replaces the collection list; explicit
+`optional: []` clears it.
+
+| Condition | Candidate behavior |
+| --- | --- |
+| Included required member missing | Incomplete; may fall back. |
+| Optional member absent | No mapping or template exposure from that member. |
+| Optional member present and usable | Imported under normal mapping and exposure rules. |
+| Optional member present but empty/whitespace-only | Invalid member value; not an absent member. |
+| Optional environment-backed member has an unusable process value but a usable file value | Uses the file value if file loading is enabled. |
+| All selected includes optional and provider returns a successful empty result | Complete, unless command-required members are still missing. |
+| Provider failure or missing collection source | Failure, not a successful empty result. |
+
+An absent member is not synthesized, but the same variable name may still
+come from another permitted environment source. If a command explicitly
+requires the corresponding logical secret, it must still resolve.
+
 ## Requiredness, fallback and precedence
 
-A required collection is resolved in preflight; an optional collection may be activated by required consumers, runtime mapping, template exposure, active diagnostics or on-demand resolution. A required consumer still fails if its logical secret cannot be resolved. Every effective included member must be present for a candidate to be complete, even if the final logical member is overridden by an individual item.
+| Control | Purpose |
+| --- | --- |
+| Collection `required: false` | The collection itself is optional; required consumers can still activate it. |
+| Collection or route `optional` | Individual included source members may be absent. |
+| Command `requiredSecrets` | Requires logical secret values before execution. |
+| Collection `mapToEnv: true` | Maps imported members to runtime environment variables. |
+| Collection `exposeInTemplates: true` | Exposes imported members to templates. |
 
-Candidates are tried in declared order, skipping routes that do not match the current runtime. An incomplete candidate may fall back to the next applicable route unless `stopOnFirstError` is enabled. Rexo never merges members from multiple candidates of the same collection. Invalid configuration, unsupported capabilities, unsafe mappings and cancellation are not recoverable fallback cases. There is no implicit ambient environment fallback for collections; declare the appropriate env route.
+Required collections resolve in preflight. Optional collections may be activated
+by required consumers, mapping, template exposure, active diagnostics or
+on-demand resolution. Every effective included member not marked optional must
+be present even if its logical value is overridden by an individual item.
+Existing `include` lists remain all-required when `optional` is omitted.
+
+Candidates are tried in declared order, skipping routes that do not match the
+current runtime. A candidate containing all required members is complete even
+if optional members are absent. A successful empty collection with all effective
+included members optional terminates the chain rather than searching later
+providers solely for optional values. Command-required members can still make
+a candidate incomplete.
+
+Missing required members and other recoverable provider failures may allow
+fallback unless `stopOnFirstError` is enabled. Unavailable providers, missing
+sources, authentication failures and malformed responses are not empty successes.
+Invalid configuration, unsupported capabilities, unsafe mappings and cancellation
+are not recoverable fallback cases. Rexo never merges members across candidates
+of the same collection; there is no implicit ambient fallback for collections.
+There is no implicit ambient fallback for collections; declare an appropriate
+environment-backed `env` or `auto` route, or inherit one through defaults.
 
 Command-required members participate in candidate completeness when ownership is established. Explicit inclusion and unstripped prefix rules establish claims; prefix-stripped collections can be potential owners. Applicable routes and exclusions are considered in the active collection scope. A uniquely established owner, or a sole potential owner when no known owner exists, must satisfy its outstanding command-required members. Independent or ambiguous collections can collectively satisfy required names through discovery; final logical registry validation is authoritative. An unrestricted remote collection does not automatically own every required name. Use explicit includes for predictable completeness.
 
@@ -285,7 +542,7 @@ Assumes `deploy.sh` exists and the chosen environment supplies the logical names
 
 ## Security and diagnostics
 
-Collection snapshots are held in memory for execution; they do not alter individual-secret caching. Rexo captures collection provider output privately and masks imported values. Masking is defense in depth, not a guarantee against disclosure by scripts, external tools or encoded/transformed values. Environment filters do not sanitize the ambient environment inherited by child processes. Limit provider permissions, avoid secret literals in configuration, and enable exposure only when needed.
+Collection snapshots are held in memory for execution; they do not alter individual-secret caching. Rexo captures collection provider output privately and masks imported values. Masking is defense in depth, not a guarantee against disclosure by scripts, external tools or encoded/transformed values. Collection filters alone do not sanitize the ambient environment inherited by native child processes; see [runtime environment controls](runtime.md#runtimeenvironment). Limit provider permissions, avoid secret literals in configuration, and enable exposure only when needed.
 
 ```bash
 rx check
@@ -303,6 +560,8 @@ rx secrets preflight
 | Missing included or required member | Source names, case, prefix stripping, exclusions, current runtime and active environment; use logical names in `requiredSecrets`. |
 | No usable members | Confirm that the source is non-empty and at least one member survives filtering. |
 | Unsupported collection provider | Use a supported provider/mode from the capability table. |
+| Invalid automatic collection configuration | Supply a prefix or non-empty include; omit external-provider settings from the automatic route. |
+| Preferred automatic provider differs from resolved provider | The preferred provider is a routing hint, not proof of retrieval. Inspect the actual provider/source and authored chain order. |
 | Duplicate logical name or reserved mapping | Change filters, source names or explicit mapping; collections do not create namespaces. |
 | Member resolved but not accessible | Enable `mapToEnv` or `exposeInTemplates` for the intended consumer; check overrides and active scope. |
 | Local works, CI fails | Confirm the CI route and explicitly supplied process variables; local 1Password authentication is not inherited by a CI runner. |

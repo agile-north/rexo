@@ -11,6 +11,8 @@ using Rexo.Core.Models;
 
 public sealed class StepExecutor : IStepExecutor, IDisposable
 {
+    private static readonly string[] WindowsEssentialEnvironment = ["PATH", "SystemRoot", "COMSPEC", "TEMP", "TMP"];
+    private static readonly string[] UnixEssentialEnvironment = ["PATH"];
     private const string ContainerSourceHashLabel = "rexo.container.sourceHash";
     private const string DockerCommandEnvVar = "REXO_DOCKER_COMMAND";
 
@@ -281,7 +283,7 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
                 RefreshSecretMaskingValues(context, secrets);
             }
 
-            return await ShellRunner.RunAsync(
+            return await ShellRunner.RunWithEnvironmentPolicyAsync(
                 command,
                 context.RepositoryRoot,
                 environment: BuildNativeRunEnvironment(context),
@@ -289,7 +291,8 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
                 cancellationToken: cancellationToken,
                 user: user,
                 domain: domain,
-                password: password);
+                password: password,
+                inheritEnvironment: context.InheritRuntimeEnvironment);
         }
         catch (Exception ex) when (
             (step.User is not null || step.Domain is not null || step.PasswordSecret is not null) &&
@@ -408,23 +411,26 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
             }
 
             var containerEnvironment = BuildContainerEnvironment(context, container);
+            var containerEnvironmentCollision = GetWindowsContainerEnvironmentCollision(containerEnvironment);
+            if (containerEnvironmentCollision is not null)
+            {
+                return InvalidContainerResult(container, containerWorkingDirectory, containerEnvironmentCollision);
+            }
+
             var preparedMounts = await PrepareContainerMountsAsync(container, context, cancellationToken);
             temporaryMountDirectory = preparedMounts.TemporaryDirectory;
             var dockerArgs = BuildContainerRunArgs(command, container, context, containerEnvironment, preparedMounts.Mounts);
             if (debugEnabled)
             {
                 Console.WriteLine($"[debug] Container invocation: docker {string.Join(" ", dockerArgs.Select(arg => QuoteForDebug(SecretMasker.Mask(arg, secrets))))}");
-                Console.WriteLine($"[debug] Container env materialization: host+file+runtime+container.env (effective={containerEnvironment.Count}, file={context.FileEnvironment.Count}, containerOverrides={(container.Env?.Count ?? 0)})");
+                Console.WriteLine($"[debug] Container env materialization: selected ambient-allowlist+file+mapped-secret+runtime+container.env (effective={containerEnvironment.Count}, file={context.FileEnvironment.Count}, containerOverrides={(container.Env?.Count ?? 0)})");
             }
 
             var result = await ShellRunner.RunProcessAsync(
                 ResolveDockerCommand(),
                 dockerArgs,
                 context.RepositoryRoot,
-                environment: containerEnvironment.ToDictionary(
-                    entry => entry.Key,
-                    entry => (string?)entry.Value,
-                    StringComparer.Ordinal),
+                environment: containerEnvironment,
                 onStdout: line => Console.WriteLine($"    {SecretMasker.Mask(line, secrets)}"),
                 cancellationToken: cancellationToken);
 
@@ -572,7 +578,7 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
         string command,
         StepContainerDefinition container,
         ExecutionContext context,
-        IReadOnlyDictionary<string, string> containerEnvironment,
+        IReadOnlyDictionary<string, string?> containerEnvironment,
         IReadOnlyList<ResolvedContainerMount> mounts)
     {
         var args = new List<string>
@@ -1126,27 +1132,11 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
         return string.IsNullOrWhiteSpace(configured) ? "docker" : configured;
     }
 
-    private static Dictionary<string, string> BuildContainerEnvironment(
+    internal static Dictionary<string, string?> BuildContainerEnvironment(
         ExecutionContext context,
         StepContainerDefinition container)
     {
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
-
-        foreach (var (key, value) in context.FileEnvironment)
-        {
-            env[key] = value;
-        }
-
-        foreach (var (key, value) in context.MappedSecretEnvironment)
-        {
-            env[key] = value;
-        }
-
-        foreach (var (key, value) in BuildRexoStepEnvironment(context))
-        {
-            env[key] = value;
-        }
-
+        var env = BuildRunStepEnvironment(context, StringComparer.Ordinal, isContainer: true);
         if (container.Env is { Count: > 0 })
         {
             foreach (var (key, value) in container.Env)
@@ -1158,12 +1148,77 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
         return env;
     }
 
-    private static Dictionary<string, string?> BuildNativeRunEnvironment(ExecutionContext context)
+    internal static Dictionary<string, string?> BuildNativeRunEnvironment(ExecutionContext context)
     {
-        var env = new Dictionary<string, string?>(StringComparer.Ordinal);
-        foreach (var (key, value) in context.FileEnvironment)
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        return BuildRunStepEnvironment(context, comparer, isContainer: false);
+    }
+
+    internal static string? GetWindowsContainerEnvironmentCollision(
+        IReadOnlyDictionary<string, string?> environment)
+    {
+        if (!OperatingSystem.IsWindows())
         {
-            env[key] = value;
+            return null;
+        }
+
+        var names = new Dictionary<string, (string Name, string? Value)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, value) in environment)
+        {
+            if (names.TryGetValue(name, out var existing) &&
+                !existing.Name.Equals(name, StringComparison.Ordinal) &&
+                !string.Equals(existing.Value, value, StringComparison.Ordinal))
+            {
+                return $"Windows cannot transport case-colliding container environment names '{existing.Name}' and '{name}' with different values through the Docker client process environment. Rename one variable or use the same value for both.";
+            }
+
+            names[name] = (name, value);
+        }
+
+        return null;
+    }
+
+    private static Dictionary<string, string?> BuildRunStepEnvironment(
+        ExecutionContext context,
+        StringComparer comparer,
+        bool isContainer)
+    {
+        var env = new Dictionary<string, string?>(comparer);
+        if (!context.InheritRuntimeEnvironment)
+        {
+            foreach (var name in context.AllowedRuntimeEnvironment)
+            {
+                var allowedValue = Environment.GetEnvironmentVariable(name);
+                if (allowedValue is not null)
+                {
+                    env[name] = allowedValue;
+                }
+            }
+
+            if (!isContainer)
+            {
+                foreach (var name in OperatingSystem.IsWindows()
+                    ? WindowsEssentialEnvironment
+                    : UnixEssentialEnvironment)
+                {
+                    var value = Environment.GetEnvironmentVariable(name);
+                    if (value is not null)
+                    {
+                        env.TryAdd(name, value);
+                    }
+                }
+            }
+        }
+
+        if (context.LoadEnvironmentFiles)
+        {
+            var fileEnvironment = isContainer
+                ? context.FileEnvironment
+                : context.NativeFileEnvironment ?? context.FileEnvironment;
+            foreach (var (key, value) in fileEnvironment)
+            {
+                env[key] = value;
+            }
         }
 
         foreach (var (key, value) in context.MappedSecretEnvironment)

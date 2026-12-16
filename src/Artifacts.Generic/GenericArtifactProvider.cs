@@ -35,7 +35,7 @@ public sealed class GenericArtifactProvider : IArtifactProvider, IPreparedArtifa
 
     private static string ResolvePreparedPath(ArtifactConfig artifact, ExecutionContext context)
     {
-        var fileEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot), context.MappedSecretEnvironment);
+        var fileEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot, context.LoadEnvironmentFiles), context.MappedSecretEnvironment);
         var output = FeedAuthResolver.ResolveTargetValue("GENERIC_TARGET_OUTPUT",
             GetSetting(artifact, "target.outputEnv"), GetSetting(artifact, "target.output"), fileEnv) ?? "artifacts/generic";
         var version = context.Version?.SemVer
@@ -53,7 +53,7 @@ public sealed class GenericArtifactProvider : IArtifactProvider, IPreparedArtifa
         ArtifactConfig artifact, PreparedArtifact prepared, ExecutionContext context, CancellationToken cancellationToken)
     {
         await ValidatePreparedFilesAsync(artifact, prepared, context, cancellationToken);
-        var fileEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot), context.MappedSecretEnvironment);
+        var fileEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot, context.LoadEnvironmentFiles), context.MappedSecretEnvironment);
         var destination = FeedAuthResolver.ResolveTargetValue("GENERIC_TARGET_DESTINATION",
             GetSetting(artifact, "target.destinationEnv"), GetSetting(artifact, "target.destination"), fileEnv);
         if (string.IsNullOrWhiteSpace(destination))
@@ -78,7 +78,7 @@ public sealed class GenericArtifactProvider : IArtifactProvider, IPreparedArtifa
         ExecutionContext context,
         CancellationToken cancellationToken)
     {
-        var fileEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot), context.MappedSecretEnvironment);
+        var fileEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot, context.LoadEnvironmentFiles), context.MappedSecretEnvironment);
         var source = FeedAuthResolver.ResolveTargetValue(
             defaultEnvName: "GENERIC_TARGET_SOURCE",
             configuredEnvName: GetSetting(artifact, "target.sourceEnv"),
@@ -149,7 +149,7 @@ public sealed class GenericArtifactProvider : IArtifactProvider, IPreparedArtifa
         ExecutionContext context,
         CancellationToken cancellationToken)
     {
-        var fileEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot), context.MappedSecretEnvironment);
+        var fileEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot, context.LoadEnvironmentFiles), context.MappedSecretEnvironment);
         var destination = FeedAuthResolver.ResolveTargetValue(
             defaultEnvName: "GENERIC_TARGET_DESTINATION",
             configuredEnvName: GetSetting(artifact, "target.destinationEnv"),

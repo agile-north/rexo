@@ -838,11 +838,11 @@
       "properties": {
         "provider": {
           "type": "string",
-          "description": "Default secret provider type (for example env, 1password, exec)."
+          "description": "Default provider type, or opt-in auto routing directive; defaults to env. awx and ansible are environment-backed aliases."
         },
         "providerChain": {
           "type": "array",
-          "description": "Ordered provider candidates evaluated at runtime until one resolves the secret.",
+          "description": "Ordered provider candidates; auto selects an eligible runtime-backed provider at its position in the chain.",
           "items": {
             "$ref": "#/$defs/secretProviderRouteConfig"
           }
@@ -871,7 +871,8 @@
       "properties": {
         "type": {
           "type": "string",
-          "description": "Provider type implementation key."
+          "not": { "pattern": "^[aA][uU][tT][oO]$" },
+          "description": "Concrete provider implementation key. Use provider: auto on an item, collection, or route instead of type: auto. awx and ansible are environment-backed aliases."
         },
         "auth": {
           "type": "object",
@@ -893,7 +894,7 @@
     "secretProviderRouteConfig": {
       "type": "object",
       "additionalProperties": false,
-      "markdownDescription": "One candidate in a secret provider chain. `runtime` can be `local`, `ci`, or a CI provider name; `selector` and `env` can be overridden per route.",
+      "markdownDescription": "One candidate in a secret provider chain. `runtime` selects an execution context and is independent of the provider; `selector` and `env` can be overridden per route.",
       "properties": {
         "providerRef": {
           "type": "string",
@@ -901,7 +902,7 @@
         },
         "provider": {
           "type": "string",
-          "description": "Inline provider type override."
+          "description": "Inline provider type, or auto for runtime-backed selection. awx and ansible read explicitly supplied environment values."
         },
         "selector": {
           "type": "string",
@@ -913,15 +914,15 @@
         },
         "runtime": {
           "type": "string",
-          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines"],
-          "description": "Runtime filter for the candidate."
+          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines", "awx", "ansible"],
+          "description": "Runtime identity filter for this route. For example, awx or ansible selects an explicitly established execution context; this does not choose the secret provider."
         }
       }
     },
     "secretCollectionRouteConfig": {
       "type": "object",
       "additionalProperties": false,
-      "markdownDescription": "One runtime-aware provider candidate for a secret collection.",
+      "markdownDescription": "One runtime-aware provider candidate for a secret collection. Runtime identity and provider identity are independent.",
       "anyOf": [
         { "required": ["provider"] },
         { "required": ["providerRef"] }
@@ -929,15 +930,22 @@
       "not": { "required": ["provider", "providerRef"] },
       "properties": {
         "providerRef": { "type": "string" },
-        "provider": { "type": "string" },
+        "provider": { "type": "string", "description": "Inline provider type or auto; automatic collections require a prefix or non-empty include. awx and ansible read explicitly supplied environment values." },
         "selector": { "type": "string" },
         "runtime": {
           "type": "string",
-          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines"]
+          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines", "awx", "ansible"],
+          "description": "Runtime identity filter; it does not choose the secret provider."
         },
         "prefix": { "type": "string", "minLength": 1 },
         "stripPrefix": { "type": "boolean" },
         "include": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "optional": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Included source members that may be absent."
+        },
         "exclude": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
         "settings": { "type": "object", "additionalProperties": true }
       }
@@ -953,11 +961,11 @@
         },
         "provider": {
           "type": "string",
-          "description": "Inline provider type override."
+          "description": "Inline provider type, or auto for runtime-backed selection. awx and ansible read explicitly supplied environment values."
         },
         "providerChain": {
           "type": "array",
-          "description": "Ordered provider candidates evaluated at runtime until one resolves the secret.",
+          "description": "Ordered provider candidates; auto selects an eligible runtime-backed provider at its position in the chain.",
           "items": {
             "$ref": "#/$defs/secretProviderRouteConfig"
           }
@@ -1028,16 +1036,23 @@
       ],
       "properties": {
         "providerRef": { "type": "string" },
-        "provider": { "type": "string" },
+        "provider": { "type": "string", "description": "Inline provider type or auto. Automatic collections require a prefix or non-empty include; default is the effective provider or env." },
         "providerChain": {
           "type": "array",
           "minItems": 1,
-          "items": { "$ref": "#/$defs/secretCollectionRouteConfig" }
+          "items": { "$ref": "#/$defs/secretCollectionRouteConfig" },
+          "description": "Ordered runtime-aware collection routes; auto selects an eligible environment-backed provider at its position."
         },
         "selector": { "type": "string", "minLength": 1 },
         "prefix": { "type": "string", "minLength": 1 },
         "stripPrefix": { "type": "boolean", "default": false },
         "include": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "optional": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Included source members that may be absent."
+        },
         "exclude": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
         "required": { "type": "boolean", "default": true },
         "mapToEnv": { "type": "boolean", "default": false },
@@ -2954,6 +2969,21 @@
           "description": "Global push policy merged with per-artifact push overrides.",
           "markdownDescription": "Global push policy merged with per-artifact push overrides. See [Runtime Configuration](docs/configuration/runtime.md). `runtime.push.dryRun` can force push-related commands into simulation mode even when the global runtime flag is off.",
           "$ref": "#/$defs/pushRules"
+        },
+        "environment": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Automatic repository dotenv loading and ambient environment controls for run steps. These settings do not isolate Rexo-managed processes.",
+          "properties": {
+            "loadFiles": { "type": "boolean", "default": true, "description": "Automatically load .env and .rexo/.env for Rexo configuration, providers and run-step overlays." },
+            "inherit": { "type": "boolean", "default": true, "description": "Inherit ambient host variables for native run steps. Containers never receive arbitrary ambient variables." },
+            "allow": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+              "description": "Ambient host variable names to allow into native and container run steps when inherit is false."
+            }
+          }
         },
         "commands": {
           "type": "object",

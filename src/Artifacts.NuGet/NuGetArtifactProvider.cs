@@ -235,7 +235,7 @@ public sealed class NuGetArtifactProvider : IArtifactProvider, IPreparedArtifact
         {
             throw new InvalidOperationException("Verified NuGet symbol package is missing.");
         }
-        var fileEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot), context.MappedSecretEnvironment);
+        var fileEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot, context.LoadEnvironmentFiles), context.MappedSecretEnvironment);
         var source = ResolveSource(artifact, fileEnv);
         var auth = ResolveAuth(artifact, source, GetSetting(artifact.Settings, "target.apiKeyEnv"), fileEnv);
         if (!auth.HasCredentials)

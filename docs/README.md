@@ -35,6 +35,7 @@ Rexo is a configuration-driven repository command runtime. Start with the workfl
 ## Integrations
 
 - [AWX and Ansible](integrations/ansible.md) — explicit execution context, environment-backed secrets, and structured workflow results
+  - [Maintainer verification](integrations/ansible-verification.md) — synthetic fixture and live Ansible/AWX tests
 
 ## Troubleshooting
 

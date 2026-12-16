@@ -30,6 +30,8 @@ public sealed record ExecutionContext(
     public IReadOnlyDictionary<string, string?> Options { get; init; } = new Dictionary<string, string?>();
     [JsonIgnore]
     public IReadOnlyDictionary<string, string> FileEnvironment { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+    [JsonIgnore]
+    public IReadOnlyDictionary<string, string>? NativeFileEnvironment { get; init; }
     public bool LoadEnvironmentFiles { get; init; } = true;
     public bool InheritRuntimeEnvironment { get; init; } = true;
     public IReadOnlyList<string> AllowedRuntimeEnvironment { get; init; } = [];
@@ -67,11 +69,19 @@ public sealed record ExecutionContext(
     /// <summary>Maximum delegated command call depth allowed for this execution context.</summary>
     public int MaxCommandDepth { get; init; } = 5;
 
-    public static ExecutionContext Empty(string repositoryRoot) =>
-        new(repositoryRoot, null, null, new Dictionary<string, object?>())
+    public static ExecutionContext Empty(string repositoryRoot)
+    {
+        var layers = RepositoryEnvironmentFiles.LoadLayers(repositoryRoot, true);
+        return new(repositoryRoot, null, null, new Dictionary<string, object?>())
         {
-            FileEnvironment = RepositoryEnvironmentFiles.Load(repositoryRoot),
+            FileEnvironment = RepositoryEnvironmentFiles.MergeLayers(layers, StringComparer.Ordinal),
+            NativeFileEnvironment = RepositoryEnvironmentFiles.MergeLayers(
+                layers,
+                OperatingSystem.IsWindows()
+                    ? StringComparer.OrdinalIgnoreCase
+                    : StringComparer.Ordinal),
         };
+    }
 
     public ExecutionContext WithStep(StepResult result) =>
         string.IsNullOrEmpty(result.StepId)

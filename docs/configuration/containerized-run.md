@@ -146,6 +146,15 @@ forwarded; `loadFiles: false` disables the repository overlays. See
 [runtime environment controls](runtime.md#runtimeenvironment). Image-defined
 environment variables and files mounted into the container remain accessible.
 
+Container environment names are case-sensitive. On Windows, however, the
+Docker client runs with a case-insensitive process environment. If the effective
+container environment contains names that differ only by case but have
+different values, Rexo fails with an actionable diagnostic rather than
+silently substituting one value for both. Rename one variable or use the same
+value for both spellings. This is a Windows-to-Docker transport limitation, not
+a change to container name semantics; it does not affect Docker authentication
+or other inherited Docker client settings.
+
 Rexo injects a `REXO_*` runtime variable set for run steps (derived from the same
 manifest contract used by CI output emission), including values such as command
 status, version fields, step counts, and push summary fields.

@@ -76,6 +76,10 @@ The run-step overlay precedence is:
 5. Rexo-managed runtime variables.
 6. Explicit `container.env` values for containers only.
 
+Later listed overlays replace earlier values with the same effective name. In
+particular, a loaded dotenv value overrides an inherited or allowlisted ambient
+value when both define the same variable.
+
 Native variable names follow host semantics: case-insensitive on Windows and
 case-sensitive on Linux/macOS. Container environment keys remain
 case-sensitive on every host. An explicitly empty `allow: []` clears inherited
@@ -84,6 +88,15 @@ inherit, explicit `false` is retained, and a child allowlist replaces its
 parent. A child setting `inherit: true` without an `allow` field clears an
 inherited allowlist because allowlists only apply with inheritance disabled.
 Explicitly setting both `inherit: true` and `allow` is invalid.
+
+On Windows, native dotenv overlays are merged by file layer using
+case-insensitive name matching, so `.rexo/.env` wins over `.env` even when the
+two files spell the same variable with different casing. Container keys remain
+case-sensitive, but Windows process environments are case-insensitive: Rexo
+rejects container environment names that differ only by case and have different
+values because the Docker client cannot reliably transport both. Use distinct
+names or the same value for both spellings. Docker authentication and other
+client environment values remain in the Docker process environment.
 
 The same configuration is available in reusable policies. For example:
 

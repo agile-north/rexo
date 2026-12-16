@@ -1,10 +1,108 @@
 namespace Rexo.Integration.Tests;
 
 using Rexo.Cli;
+using Rexo.Configuration;
 
 [Collection("IntegrationSequential")]
 public sealed class RuntimeEnvironmentIsolationTests
 {
+    [Fact]
+    public async Task NativeWindowsRunPreservesDotenvFileLayerPrecedenceAcrossCaseVariants()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var root = Path.Join(Path.GetTempPath(), $"rexo-windows-dotenv-precedence-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Join(root, ".rexo"));
+        var oldDirectory = Environment.CurrentDirectory;
+        var previous = Environment.GetEnvironmentVariable("APP_VALUE");
+        try
+        {
+            Environment.SetEnvironmentVariable("APP_VALUE", null);
+            await File.WriteAllTextAsync(Path.Join(root, ".env"), "APP_VALUE=root-upper\napp_value=root-lower\n");
+            await File.WriteAllTextAsync(Path.Join(root, ".rexo", ".env"), "APP_VALUE=nested-upper\n");
+            var configPath = Path.Join(root, "rexo.yaml");
+            await File.WriteAllTextAsync(configPath, """
+                $schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
+                schemaVersion: "1.0"
+                name: windows-dotenv-precedence
+                commands:
+                  probe:
+                    steps:
+                      - run: set APP_VALUE > observed.txt
+                """);
+            Environment.CurrentDirectory = root;
+
+            var exitCode = await Program.ExecuteAsync(["run", "probe"], CancellationToken.None);
+
+            Assert.Equal(0, exitCode);
+            Assert.Equal("APP_VALUE=nested-upper", (await File.ReadAllTextAsync(Path.Join(root, "observed.txt"))).Trim());
+        }
+        finally
+        {
+            Environment.CurrentDirectory = oldDirectory;
+            Environment.SetEnvironmentVariable("APP_VALUE", previous);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task WindowsContainerCaseCollisionFailsBeforeDockerReceivesTheEnvironment()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var root = Path.Join(Path.GetTempPath(), $"rexo-windows-docker-case-collision-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Join(root, ".rexo"));
+        var oldDirectory = Environment.CurrentDirectory;
+        const string dockerCommandName = "REXO_DOCKER_COMMAND";
+        const string markerName = "APP_FAKE_DOCKER_MARKER";
+        var previousDocker = Environment.GetEnvironmentVariable(dockerCommandName);
+        var previousMarker = Environment.GetEnvironmentVariable(markerName);
+        try
+        {
+            var marker = Path.Join(root, "docker-invoked.txt");
+            var fakeDocker = Path.Join(root, "docker.cmd");
+            await File.WriteAllTextAsync(fakeDocker, "@echo off\r\necho invoked > \"%APP_FAKE_DOCKER_MARKER%\"\r\n");
+            Environment.SetEnvironmentVariable(dockerCommandName, fakeDocker);
+            Environment.SetEnvironmentVariable(markerName, marker);
+            var configPath = Path.Join(root, "rexo.yaml");
+            await File.WriteAllTextAsync(configPath, """
+                $schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
+                schemaVersion: "1.0"
+                name: windows-docker-case-collision
+                commands:
+                  probe:
+                    steps:
+                      - run: echo ok
+                        container:
+                          image: test-image
+                          env:
+                            APP_VALUE: first
+                            app_value: second
+                """);
+            var parsedConfig = await RepoConfigurationLoader.LoadAsync(configPath, CancellationToken.None);
+            Assert.Equal(2, parsedConfig.Commands!["probe"].Steps[0].Container!.Env!.Count);
+            Environment.CurrentDirectory = root;
+
+            var exitCode = await Program.ExecuteAsync(["run", "probe"], CancellationToken.None);
+
+            Assert.NotEqual(0, exitCode);
+            Assert.False(File.Exists(marker));
+        }
+        finally
+        {
+            Environment.CurrentDirectory = oldDirectory;
+            Environment.SetEnvironmentVariable(dockerCommandName, previousDocker);
+            Environment.SetEnvironmentVariable(markerName, previousMarker);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task FileLoadingAndAmbientInheritanceCanBeDisabledIndependently()
     {
@@ -62,6 +160,46 @@ public sealed class RuntimeEnvironmentIsolationTests
             {
                 Environment.SetEnvironmentVariable(name, value);
             }
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task NativeRunDotenvOverridesInheritedAmbientValue()
+    {
+        var root = Path.Join(Path.GetTempPath(), $"rexo-env-precedence-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        var oldDirectory = Environment.CurrentDirectory;
+        const string name = "REXO_RUNTIME_PRECEDENCE_VALUE";
+        var previous = Environment.GetEnvironmentVariable(name);
+        var command = OperatingSystem.IsWindows()
+            ? $"set {name} > observed.txt"
+            : $"printf '%s' \"${name}\" > observed.txt";
+        try
+        {
+            Environment.SetEnvironmentVariable(name, "ambient-value");
+            await File.WriteAllTextAsync(Path.Join(root, ".env"), $"{name}=dotenv-value\n");
+            await File.WriteAllTextAsync(Path.Join(root, "rexo.yaml"), $$"""
+                $schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
+                schemaVersion: "1.0"
+                name: environment-precedence
+                commands:
+                  probe:
+                    steps:
+                      - run: {{command}}
+                """);
+            Environment.CurrentDirectory = root;
+
+            var exitCode = await Program.ExecuteAsync(["run", "probe"], CancellationToken.None);
+
+            Assert.Equal(0, exitCode);
+            var expected = OperatingSystem.IsWindows() ? $"{name}=dotenv-value" : "dotenv-value";
+            Assert.Equal(expected, (await File.ReadAllTextAsync(Path.Join(root, "observed.txt"))).Trim());
+        }
+        finally
+        {
+            Environment.CurrentDirectory = oldDirectory;
+            Environment.SetEnvironmentVariable(name, previous);
             Directory.Delete(root, recursive: true);
         }
     }

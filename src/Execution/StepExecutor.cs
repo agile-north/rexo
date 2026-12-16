@@ -411,6 +411,12 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
             }
 
             var containerEnvironment = BuildContainerEnvironment(context, container);
+            var containerEnvironmentCollision = GetWindowsContainerEnvironmentCollision(containerEnvironment);
+            if (containerEnvironmentCollision is not null)
+            {
+                return InvalidContainerResult(container, containerWorkingDirectory, containerEnvironmentCollision);
+            }
+
             var preparedMounts = await PrepareContainerMountsAsync(container, context, cancellationToken);
             temporaryMountDirectory = preparedMounts.TemporaryDirectory;
             var dockerArgs = BuildContainerRunArgs(command, container, context, containerEnvironment, preparedMounts.Mounts);
@@ -1148,6 +1154,30 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
         return BuildRunStepEnvironment(context, comparer, isContainer: false);
     }
 
+    internal static string? GetWindowsContainerEnvironmentCollision(
+        IReadOnlyDictionary<string, string?> environment)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+
+        var names = new Dictionary<string, (string Name, string? Value)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, value) in environment)
+        {
+            if (names.TryGetValue(name, out var existing) &&
+                !existing.Name.Equals(name, StringComparison.Ordinal) &&
+                !string.Equals(existing.Value, value, StringComparison.Ordinal))
+            {
+                return $"Windows cannot transport case-colliding container environment names '{existing.Name}' and '{name}' with different values through the Docker client process environment. Rename one variable or use the same value for both.";
+            }
+
+            names[name] = (name, value);
+        }
+
+        return null;
+    }
+
     private static Dictionary<string, string?> BuildRunStepEnvironment(
         ExecutionContext context,
         StringComparer comparer,
@@ -1182,7 +1212,10 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
 
         if (context.LoadEnvironmentFiles)
         {
-            foreach (var (key, value) in context.FileEnvironment)
+            var fileEnvironment = isContainer
+                ? context.FileEnvironment
+                : context.NativeFileEnvironment ?? context.FileEnvironment;
+            foreach (var (key, value) in fileEnvironment)
             {
                 env[key] = value;
             }

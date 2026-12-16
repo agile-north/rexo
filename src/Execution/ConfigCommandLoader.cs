@@ -260,9 +260,15 @@ public sealed class ConfigCommandLoader
             normalizedCommandConfig.MaxDepth ?? globalMaxDepth);
         var gitInfo = await Git.GitDetector.DetectAsync(repositoryRoot, cancellationToken);
         var ciInfo = CiDetector.Detect();
-        var fileEnvironment = RepositoryEnvironmentFiles.Load(
+        var fileEnvironmentLayers = RepositoryEnvironmentFiles.LoadLayers(
             repositoryRoot,
             config.Runtime?.Environment?.LoadFiles != false);
+        var fileEnvironment = RepositoryEnvironmentFiles.MergeLayers(
+            fileEnvironmentLayers,
+            StringComparer.Ordinal);
+        var nativeFileEnvironment = RepositoryEnvironmentFiles.MergeLayers(
+            fileEnvironmentLayers,
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var secretConfig = commandConfig.UsesEnvironment == true
             ? config
             : config with
@@ -304,6 +310,7 @@ public sealed class ConfigCommandLoader
                 Args = invocation.Args,
                 Options = BuildOptionsWithDefaults(invocation.Options, normalizedCommandConfig),
                 FileEnvironment = fileEnvironment,
+                NativeFileEnvironment = nativeFileEnvironment,
                 LoadEnvironmentFiles = config.Runtime?.Environment?.LoadFiles != false,
                 InheritRuntimeEnvironment = config.Runtime?.Environment?.Inherit != false,
                 AllowedRuntimeEnvironment = config.Runtime?.Environment?.Allow ?? [],
@@ -2372,7 +2379,7 @@ public sealed class ConfigCommandLoader
         ITemplateRenderer templateRenderer) =>
         new(
             templateRenderer.Render(container.Image ?? string.Empty, context),
-            RenderStringDictionary(container.Env, context, templateRenderer),
+            RenderStringDictionary(container.Env, context, templateRenderer, StringComparer.Ordinal),
             container.WorkingDirectory is null ? null : templateRenderer.Render(container.WorkingDirectory, context),
             container.Entrypoint is null ? null : templateRenderer.Render(container.Entrypoint, context),
             container.Dockerfile is null ? null : templateRenderer.Render(container.Dockerfile, context),
@@ -2381,7 +2388,7 @@ public sealed class ConfigCommandLoader
                 ? null
                 : new Core.Models.StepContainerBuildDefinition(
                     container.Build.Target is null ? null : templateRenderer.Render(container.Build.Target, context),
-                    RenderStringDictionary(container.Build.Args, context, templateRenderer)),
+                    RenderStringDictionary(container.Build.Args, context, templateRenderer, StringComparer.OrdinalIgnoreCase)),
             container.Fallback is null ? "error" : templateRenderer.Render(container.Fallback, context),
             container.InlineDockerfile is null ? null : templateRenderer.Render(container.InlineDockerfile, context),
             container.User is null ? null : templateRenderer.Render(container.User, context),
@@ -2396,7 +2403,8 @@ public sealed class ConfigCommandLoader
     private static IReadOnlyDictionary<string, string>? RenderStringDictionary(
         IReadOnlyDictionary<string, string>? source,
         ExecutionContext context,
-        ITemplateRenderer templateRenderer)
+        ITemplateRenderer templateRenderer,
+        StringComparer comparer)
     {
         if (source is null)
         {
@@ -2405,10 +2413,10 @@ public sealed class ConfigCommandLoader
 
         if (source.Count == 0)
         {
-            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            return new Dictionary<string, string>(comparer);
         }
 
-        var rendered = new Dictionary<string, string>(source.Count, StringComparer.OrdinalIgnoreCase);
+        var rendered = new Dictionary<string, string>(source.Count, comparer);
         foreach (var (key, value) in source)
         {
             rendered[key] = templateRenderer.Render(value, context);

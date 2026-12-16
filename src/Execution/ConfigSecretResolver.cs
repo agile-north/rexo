@@ -802,7 +802,8 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 FileEnvironment: _fileEnvironment,
                 Prefix: route.Prefix ?? collection.Prefix,
                 Include: effectiveInclude,
-                Exclude: effectiveExclude);
+                Exclude: effectiveExclude,
+                Optional: route.Optional ?? collection.Optional);
 
             SecretCollectionResolution candidate;
             try

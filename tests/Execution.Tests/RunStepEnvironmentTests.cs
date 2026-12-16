@@ -64,6 +64,12 @@ public sealed class RunStepEnvironmentTests
                 ["Path"] = "nested-path",
                 ["path"] = "last-path",
             },
+            NativeFileEnvironment = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["PATH"] = "root-path",
+                ["Path"] = "nested-path",
+                ["path"] = "last-path",
+            },
         };
 
         var environment = StepExecutor.BuildNativeRunEnvironment(context);
@@ -74,7 +80,7 @@ public sealed class RunStepEnvironmentTests
     }
 
     [Fact]
-    public void ContainerMaterializationKeepsCaseSensitiveNamesEvenOnWindows()
+    public void ContainerMaterializationKeepsCaseSensitiveNamesBeforeHostTransport()
     {
         var context = ExecutionContext.Empty(Path.GetTempPath()) with
         {
@@ -110,5 +116,60 @@ public sealed class RunStepEnvironmentTests
         Assert.Equal("container-upper", environment["APP_VALUE"]);
         Assert.Equal("container-lower", environment["app_value"]);
         Assert.Equal(2, environment.Keys.Count(key => key.Equals("APP_VALUE", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    [Fact]
+    public void WindowsContainerTransportRejectsDifferentValuesForCaseCollidingNames()
+    {
+        var collision = StepExecutor.GetWindowsContainerEnvironmentCollision(
+            new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                ["APP_VALUE"] = "first",
+                ["app_value"] = "second",
+            });
+
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Contains("cannot transport case-colliding container environment names", collision, StringComparison.Ordinal);
+            Assert.Null(StepExecutor.GetWindowsContainerEnvironmentCollision(
+                new Dictionary<string, string?>(StringComparer.Ordinal)
+                {
+                    ["APP_VALUE"] = "same",
+                    ["app_value"] = "same",
+                }));
+        }
+        else
+        {
+            Assert.Null(collision);
+        }
+    }
+
+    [Fact]
+    public async Task WindowsProcessBoundaryCannotCarryDifferentCaseCollidingValues()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var name = $"REXO_TRANSPORT_{Guid.NewGuid():N}".ToUpperInvariant();
+        var lowerName = name.ToLowerInvariant();
+        var command = Environment.GetEnvironmentVariable("COMSPEC")
+            ?? Path.Join(Environment.SystemDirectory, "cmd.exe");
+        var result = await ShellRunner.RunProcessAsync(
+            command,
+            ["/d", "/c", "set", name],
+            Environment.CurrentDirectory,
+            new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                [name] = "first",
+                [lowerName] = "second",
+            },
+            cancellationToken: CancellationToken.None);
+
+        Assert.Equal(0, result.ExitCode);
+        var lines = result.Stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Single(lines);
+        Assert.EndsWith("=second", lines[0], StringComparison.OrdinalIgnoreCase);
     }
 }

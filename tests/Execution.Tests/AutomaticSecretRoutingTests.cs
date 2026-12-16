@@ -1,6 +1,7 @@
 namespace Rexo.Execution.Tests;
 
 using System.Text.Json;
+using Rexo.Configuration;
 using Rexo.Configuration.Models;
 using Rexo.Core.Abstractions;
 using Rexo.Core.Models;
@@ -230,6 +231,848 @@ public sealed class AutomaticSecretRoutingTests
         {
             Environment.SetEnvironmentVariable(variable, original);
         }
+    }
+
+    [Fact]
+    public async Task AutomaticReferenceFailureDoesNotRetryImplicitFallbackWithItemSettings()
+    {
+        const string variable = "REXO_AUTO_ISOLATED_FALLBACK";
+        const string reference = "op://sensitive/application/api-key";
+        var original = Environment.GetEnvironmentVariable(variable);
+        Environment.SetEnvironmentVariable(variable, reference);
+        var external = new FakeProvider("exec", null, "unsafe external diagnostic");
+        var onePassword = new FakeProvider("1password", null, $"failed for {reference}: token=unsafe");
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(external);
+        registry.Register(onePassword);
+        var config = Config(new RepoSecretsConfig
+        {
+            Providers = new Dictionary<string, RepoSecretProviderConfig>
+            {
+                ["vault"] = new()
+                {
+                    Type = "exec",
+                    Auth = new Dictionary<string, string> { ["vaultToken"] = "vault-auth" },
+                    Settings = new Dictionary<string, JsonElement> { ["command"] = JsonSerializer.SerializeToElement("vault-tool") },
+                },
+                ["op"] = new()
+                {
+                    Type = "1password",
+                    Auth = new Dictionary<string, string> { ["serviceAccountToken"] = "op-auth" },
+                },
+            },
+            Items = new Dictionary<string, RepoSecretConfig>
+            {
+                ["apiKey"] = new()
+                {
+                    Env = variable,
+                    Settings = new Dictionary<string, JsonElement> { ["command"] = JsonSerializer.SerializeToElement("unrelated-tool") },
+                    ProviderChain =
+                    [
+                        new() { ProviderRef = "vault", Selector = "secret/application/api-key" },
+                        new() { Provider = "auto", Env = variable },
+                    ],
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, true, "github-actions",
+            new Dictionary<string, string> { [variable] = "file-value-must-not-win" }, registry);
+
+        try
+        {
+            var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+            Assert.False(result.Success);
+            Assert.Equal(1, external.Calls);
+            Assert.Equal("unrelated-tool", external.LastRequest!.Settings!["command"]);
+            Assert.Equal(1, onePassword.Calls);
+            Assert.Equal("op-auth", onePassword.LastRequest!.Auth!["serviceAccountToken"]);
+            Assert.DoesNotContain("vaultToken", onePassword.LastRequest.Auth.Keys);
+            Assert.Null(onePassword.LastRequest.Settings);
+            Assert.Empty(result.ResolvedValues);
+            Assert.DoesNotContain(result.Errors, error =>
+                error.Message.Contains(reference, StringComparison.Ordinal) ||
+                error.Message.Contains("unsafe", StringComparison.Ordinal) ||
+                error.Message.Contains("vault-tool", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, original);
+        }
+    }
+
+    [Fact]
+    public async Task ExplicitEnvironmentReferenceWithSettingsIsNotReusedByAutomaticRouting()
+    {
+        const string variable = "REXO_AUTO_REVERSE_REFERENCE";
+        const string reference = "op://synthetic/reverse/field";
+        var original = Environment.GetEnvironmentVariable(variable);
+        Environment.SetEnvironmentVariable(variable, reference);
+        var onePassword = new FakeProvider("1password", null);
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(onePassword);
+        var config = Config(new RepoSecretsConfig
+        {
+            Items = new Dictionary<string, RepoSecretConfig>
+            {
+                ["key"] = new()
+                {
+                    Env = variable,
+                    Settings = new Dictionary<string, JsonElement> { ["command"] = JsonSerializer.SerializeToElement("external-tool") },
+                    ProviderChain =
+                    [
+                        new() { Provider = "env", Env = variable },
+                        new() { Provider = "auto", Env = variable },
+                    ],
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, true, "github-actions",
+            new Dictionary<string, string> { [variable] = "file-value-must-not-win" }, registry);
+
+        try
+        {
+            var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+            Assert.False(result.Success);
+            Assert.Equal(2, onePassword.Calls);
+            Assert.Equal("external-tool", onePassword.Requests[0].Settings!["command"]);
+            Assert.Null(onePassword.Requests[1].Settings);
+            Assert.Empty(result.ResolvedValues);
+            Assert.DoesNotContain(result.Errors, error => error.Message.Contains(reference, StringComparison.Ordinal));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, original);
+        }
+    }
+
+    [Fact]
+    public async Task DistinctImplicitFallbackEnvironmentUsesIsolatedReferenceSettings()
+    {
+        const string automaticVariable = "REXO_AUTO_DISTINCT_AUTOMATIC";
+        const string fallbackVariable = "REXO_AUTO_DISTINCT_FALLBACK";
+        const string reference = "op://synthetic/distinct/fallback";
+        var original = Environment.GetEnvironmentVariable(fallbackVariable);
+        Environment.SetEnvironmentVariable(fallbackVariable, reference);
+        var runtimeProvider = new FakeProvider("github-actions", null);
+        var onePassword = new FakeProvider("1password", "resolved-fallback");
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(runtimeProvider);
+        registry.Register(onePassword);
+        var config = Config(new RepoSecretsConfig
+        {
+            Providers = new Dictionary<string, RepoSecretProviderConfig>
+            {
+                ["op"] = new()
+                {
+                    Type = "1password",
+                    Auth = new Dictionary<string, string> { ["serviceAccountToken"] = "op-auth" },
+                },
+            },
+            Items = new Dictionary<string, RepoSecretConfig>
+            {
+                ["key"] = new()
+                {
+                    Env = fallbackVariable,
+                    Settings = new Dictionary<string, JsonElement>
+                    {
+                        ["command"] = JsonSerializer.SerializeToElement("unrelated-tool"),
+                    },
+                    ProviderChain = [new() { Provider = "auto", Env = automaticVariable }],
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, true, "github-actions", new Dictionary<string, string>(), registry);
+
+        try
+        {
+            var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+            Assert.True(result.Success);
+            Assert.Equal("resolved-fallback", result.ResolvedValues["key"]);
+            Assert.Equal(1, runtimeProvider.Calls);
+            Assert.Equal(1, onePassword.Calls);
+            Assert.Null(onePassword.LastRequest!.Settings);
+            Assert.Equal("op-auth", onePassword.LastRequest.Auth!["serviceAccountToken"]);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(fallbackVariable, original);
+        }
+    }
+
+    [Fact]
+    public async Task AutomaticRoutingReusesEquivalentRuntimeProcessAttempt()
+    {
+        const string variable = "REXO_AUTO_RUNTIME_EQUIVALENCE";
+        var runtimeProvider = new FakeProvider("github-actions", null);
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(runtimeProvider);
+        var config = Config(new RepoSecretsConfig
+        {
+            Items = new Dictionary<string, RepoSecretConfig>
+            {
+                ["key"] = new()
+                {
+                    ProviderChain =
+                    [
+                        new() { Provider = "github-actions", Env = variable },
+                        new() { Provider = "auto", Env = variable },
+                    ],
+                },
+            },
+        });
+        using var resolver = CreateResolver(
+            config, true, "github-actions", new Dictionary<string, string> { [variable] = "file-fallback-value" }, registry);
+
+        var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal("file-fallback-value", result.ResolvedValues["key"]);
+        Assert.Equal(1, runtimeProvider.Calls);
+    }
+
+    [Fact]
+    public async Task AutomaticRoutingDoesNotReuseDifferentRuntimeProviderSelector()
+    {
+        const string explicitSelector = "REXO_AUTO_EXPLICIT_RUNTIME_SELECTOR";
+        const string automaticSelector = "REXO_AUTO_DIFFERENT_RUNTIME_SELECTOR";
+        var runtimeProvider = new FakeProvider("github-actions", null);
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(runtimeProvider);
+        var config = Config(new RepoSecretsConfig
+        {
+            Items = new Dictionary<string, RepoSecretConfig>
+            {
+                ["key"] = new()
+                {
+                    ProviderChain =
+                    [
+                        new() { Provider = "github-actions", Env = explicitSelector },
+                        new() { Provider = "auto", Env = automaticSelector },
+                    ],
+                    FallbackToEnvironment = false,
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, true, "github-actions",
+            new Dictionary<string, string> { [automaticSelector] = "distinct-value" }, registry);
+
+        var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal("distinct-value", result.ResolvedValues["key"]);
+        Assert.Equal(2, runtimeProvider.Calls);
+        Assert.Equal(explicitSelector, runtimeProvider.Requests[0].Selector);
+        Assert.Equal(automaticSelector, runtimeProvider.Requests[1].Selector);
+    }
+
+    [Fact]
+    public async Task DifferentExplicitEnvironmentRouteAfterAutomaticRouteRemainsEligible()
+    {
+        const string automaticSelector = "REXO_AUTO_DIFFERENT_FIRST";
+        const string explicitSelector = "REXO_AUTO_DIFFERENT_SECOND";
+        var runtimeProvider = new FakeProvider("github-actions", null);
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(runtimeProvider);
+        var config = Config(new RepoSecretsConfig
+        {
+            Items = new Dictionary<string, RepoSecretConfig>
+            {
+                ["key"] = new()
+                {
+                    ProviderChain =
+                    [
+                        new() { Provider = "auto", Env = automaticSelector },
+                        new() { Provider = "env", Env = explicitSelector },
+                    ],
+                    FallbackToEnvironment = false,
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, true, "github-actions",
+            new Dictionary<string, string> { [explicitSelector] = "explicit-value" }, registry);
+
+        var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal("explicit-value", result.ResolvedValues["key"]);
+        Assert.Equal(1, runtimeProvider.Calls);
+        Assert.Equal(automaticSelector, runtimeProvider.Requests[0].Selector);
+    }
+
+    [Fact]
+    public async Task AutomaticRouteWithSharedExternalSettingsFallsBackWithoutForwardingThem()
+    {
+        var external = new FakeCollectionProvider("exec", new Dictionary<string, string>(), success: false);
+        var automatic = new FakeCollectionProvider("env", new Dictionary<string, string> { ["API_KEY"] = "automatic-value" });
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(external);
+        registry.Register(automatic);
+        var config = Config(new RepoSecretsConfig
+        {
+            Providers = new Dictionary<string, RepoSecretProviderConfig>
+            {
+                ["preferred"] = new()
+                {
+                    Type = "exec",
+                    Auth = new Dictionary<string, string> { ["token"] = "external-auth" },
+                    Settings = new Dictionary<string, JsonElement> { ["command"] = JsonSerializer.SerializeToElement("named-tool") },
+                },
+            },
+            Collections = new Dictionary<string, RepoSecretCollectionConfig>
+            {
+                ["application"] = new()
+                {
+                    ProviderChain =
+                    [
+                        new()
+                        {
+                            ProviderRef = "preferred",
+                            Selector = "secret/application",
+                            Settings = new Dictionary<string, JsonElement>
+                            {
+                                ["command"] = JsonSerializer.SerializeToElement("route-tool"),
+                            },
+                        },
+                        new() { Provider = "auto" },
+                    ],
+                    Settings = new Dictionary<string, JsonElement>
+                    {
+                        ["command"] = JsonSerializer.SerializeToElement("shared-tool"),
+                        ["mode"] = JsonSerializer.SerializeToElement("json"),
+                        ["valuePath"] = JsonSerializer.SerializeToElement("data.data"),
+                    },
+                    Include = ["API_KEY"],
+                    ExposeInTemplates = true,
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, false, null, new Dictionary<string, string>(), registry);
+
+        var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal(1, external.Calls);
+        Assert.Equal("route-tool", external.LastRequest!.Settings!["command"]);
+        Assert.Equal("external-auth", external.LastRequest.Auth!["token"]);
+        Assert.Equal(1, automatic.Calls);
+        Assert.Null(automatic.LastRequest!.Settings);
+        Assert.Null(automatic.LastRequest.Auth);
+        Assert.Equal("automatic-value", result.ResolvedValues["API_KEY"]);
+    }
+
+    [Fact]
+    public void PassiveCollectionValidationAcceptsSharedExternalSettingsWithoutInvokingProviders()
+    {
+        var external = new FakeCollectionProvider("exec", new Dictionary<string, string>());
+        var automatic = new FakeCollectionProvider("env", new Dictionary<string, string>());
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(external);
+        registry.Register(automatic);
+        var config = Config(new RepoSecretsConfig
+        {
+            Collections = new Dictionary<string, RepoSecretCollectionConfig>
+            {
+                ["application"] = new()
+                {
+                    ProviderChain =
+                    [
+                        new()
+                        {
+                            Provider = "exec",
+                            Settings = new Dictionary<string, JsonElement>
+                            {
+                                ["command"] = JsonSerializer.SerializeToElement("vault"),
+                            },
+                        },
+                        new() { Provider = "auto" },
+                    ],
+                    Settings = new Dictionary<string, JsonElement>
+                    {
+                        ["mode"] = JsonSerializer.SerializeToElement("json"),
+                        ["valuePath"] = JsonSerializer.SerializeToElement("data.data"),
+                    },
+                    Include = ["API_KEY"],
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, false, null, new Dictionary<string, string>(), registry);
+
+        var errors = resolver.ValidateCollectionConfigurations();
+
+        Assert.Empty(errors);
+        Assert.Equal(0, external.Calls);
+        Assert.Equal(0, automatic.Calls);
+    }
+
+    [Fact]
+    public async Task AutomaticCollectionAcceptsEnvModeAndDoesNotForwardIt()
+    {
+        var automatic = new FakeCollectionProvider("env", new Dictionary<string, string> { ["API_KEY"] = "value" });
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(automatic);
+        var config = Config(new RepoSecretsConfig
+        {
+            Collections = new Dictionary<string, RepoSecretCollectionConfig>
+            {
+                ["application"] = new()
+                {
+                    Provider = "auto",
+                    Include = ["API_KEY"],
+                    Settings = new Dictionary<string, JsonElement> { ["mode"] = JsonSerializer.SerializeToElement("env") },
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, false, null, new Dictionary<string, string>(), registry);
+
+        var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Null(automatic.LastRequest!.Settings);
+    }
+
+    [Fact]
+    public async Task ExplicitGitLabCollectionStillRejectsRemoteMode()
+    {
+        var config = Config(new RepoSecretsConfig
+        {
+            Collections = new Dictionary<string, RepoSecretCollectionConfig>
+            {
+                ["application"] = new()
+                {
+                    Provider = "gitlab-ci",
+                    Include = ["API_KEY"],
+                    Settings = new Dictionary<string, JsonElement> { ["mode"] = JsonSerializer.SerializeToElement("vault") },
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, true, "gitlab-ci", new Dictionary<string, string>());
+
+        var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Contains(result.Errors, error => error.Message.Contains("mode", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task InactiveAutomaticEnvironmentCollectionDoesNotResolveOrOwnRequiredMembers()
+    {
+        var baseConfig = Config(new RepoSecretsConfig
+        {
+            Collections = new Dictionary<string, RepoSecretCollectionConfig>
+            {
+                ["repository"] = new() { Provider = "auto", Include = ["API_KEY"], Required = true, MapToEnv = true, ExposeInTemplates = true },
+            },
+        }) with
+        {
+            Environments = new Dictionary<string, RepoEnvironmentConfig>
+            {
+                ["production"] = new()
+                {
+                    Secrets = new RepoSecretsConfig
+                    {
+                        Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                        {
+                            ["production"] = new() { Provider = "auto", Include = ["PRODUCTION_ONLY"], Required = true, MapToEnv = true, ExposeInTemplates = true },
+                        },
+                    },
+                },
+            },
+        };
+        var config = RepoConfigurationLoader.ApplyEnvironment(baseConfig, "production");
+        using var resolver = CreateResolver(config, false, null, new Dictionary<string, string>
+        {
+            ["API_KEY"] = "repository-value",
+            ["PRODUCTION_ONLY"] = "production-value",
+        });
+
+        var result = await resolver.PreflightRequiredAsync(
+            ["API_KEY", "PRODUCTION_ONLY"],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            Array.Empty<string>(),
+            activateEnvironmentCollections: false,
+            CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal("repository-value", result.ResolvedValues["API_KEY"]);
+        Assert.Equal("repository-value", result.MappedEnvironment["API_KEY"]);
+        Assert.False(result.ResolvedValues.ContainsKey("PRODUCTION_ONLY"));
+        Assert.False(result.MappedEnvironment.ContainsKey("PRODUCTION_ONLY"));
+        Assert.False(resolver.CollectionResolutions.ContainsKey("production"));
+        Assert.True(resolver.CollectionResolutions.ContainsKey("repository"));
+        Assert.Contains(result.Errors, error => error.Message.Contains("PRODUCTION_ONLY", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ActiveAutomaticEnvironmentCollectionOverridesRepositoryAndIndividualItem()
+    {
+        var baseConfig = Config(new RepoSecretsConfig
+        {
+            Collections = new Dictionary<string, RepoSecretCollectionConfig>
+            {
+                ["repository"] = new() { Provider = "auto", Include = ["API_KEY", "EXPLICIT"], Required = true, MapToEnv = true, ExposeInTemplates = true },
+            },
+            Items = new Dictionary<string, RepoSecretConfig>
+            {
+                ["EXPLICIT"] = new()
+                {
+                    Provider = "auto",
+                    Env = "ITEM_EXPLICIT",
+                    Required = true,
+                    MapToEnv = "EXPLICIT_RUNTIME",
+                    ExposeInTemplates = true,
+                },
+            },
+        }) with
+        {
+            Environments = new Dictionary<string, RepoEnvironmentConfig>
+            {
+                ["production"] = new()
+                {
+                    Secrets = new RepoSecretsConfig
+                    {
+                        Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                        {
+                            ["production"] = new()
+                            {
+                                Provider = "auto",
+                                Prefix = "PRODUCTION_",
+                                StripPrefix = true,
+                                Include = ["PRODUCTION_API_KEY"],
+                                Required = true,
+                                MapToEnv = true,
+                                ExposeInTemplates = true,
+                            },
+                        },
+                    },
+                },
+            },
+        };
+        var config = RepoConfigurationLoader.ApplyEnvironment(baseConfig, "production");
+        using var resolver = CreateResolver(config, false, null, new Dictionary<string, string>
+        {
+            ["API_KEY"] = "repository-value",
+            ["PRODUCTION_API_KEY"] = "production-value",
+            ["EXPLICIT"] = "collection-value",
+            ["ITEM_EXPLICIT"] = "individual-value",
+        });
+
+        var result = await resolver.PreflightRequiredAsync(
+            Array.Empty<string>(),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            Array.Empty<string>(),
+            activateEnvironmentCollections: true,
+            CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal("production-value", result.ResolvedValues["API_KEY"]);
+        Assert.Equal("production-value", result.MappedEnvironment["API_KEY"]);
+        Assert.Equal("individual-value", result.ResolvedValues["EXPLICIT"]);
+        Assert.Equal("individual-value", result.MappedEnvironment["EXPLICIT_RUNTIME"]);
+        Assert.False(result.MappedEnvironment.ContainsKey("EXPLICIT"));
+        Assert.Equal("env", resolver.CollectionResolutions["production"].Provider);
+        Assert.Equal("env", resolver.CollectionResolutions["repository"].Provider);
+    }
+
+    [Fact]
+    public async Task SameNameAutomaticEnvironmentCollectionReplacesRepositoryDefinition()
+    {
+        var baseConfig = Config(new RepoSecretsConfig
+        {
+            Collections = new Dictionary<string, RepoSecretCollectionConfig>
+            {
+                ["application"] = new()
+                {
+                    ProviderChain = [new() { Provider = "exec", Selector = "secret/old" }, new() { Provider = "auto" }],
+                    Include = ["REPOSITORY_API_KEY"],
+                    MapToEnv = true,
+                    ExposeInTemplates = true,
+                },
+            },
+        }) with
+        {
+            Environments = new Dictionary<string, RepoEnvironmentConfig>
+            {
+                ["production"] = new()
+                {
+                    Secrets = new RepoSecretsConfig
+                    {
+                        Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                        {
+                            ["application"] = new()
+                            {
+                                Provider = "auto",
+                                Prefix = "PRODUCTION_",
+                                StripPrefix = true,
+                                Include = ["PRODUCTION_API_KEY"],
+                                MapToEnv = true,
+                                ExposeInTemplates = true,
+                            },
+                        },
+                    },
+                },
+            },
+        };
+        var config = RepoConfigurationLoader.ApplyEnvironment(baseConfig, "production");
+        var external = new FakeCollectionProvider("exec", new Dictionary<string, string> { ["REPOSITORY_API_KEY"] = "old-value" });
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(external);
+        using var resolver = CreateResolver(config, false, null,
+            new Dictionary<string, string> { ["PRODUCTION_API_KEY"] = "production-value" }, registry);
+
+        var result = await resolver.PreflightRequiredAsync(
+            Array.Empty<string>(),
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            Array.Empty<string>(),
+            activateEnvironmentCollections: true,
+            CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal("production-value", result.ResolvedValues["API_KEY"]);
+        Assert.Equal("production-value", result.MappedEnvironment["API_KEY"]);
+        Assert.Equal(0, external.Calls);
+        var effectiveCollection = config.Secrets!.Collections!["application"];
+        Assert.Equal("auto", effectiveCollection.Provider);
+        Assert.Null(effectiveCollection.ProviderChain);
+    }
+
+    [Fact]
+    public async Task InactiveAutomaticCollectionRouteDoesNotAffectApplicableRouteOwnership()
+    {
+        var runtime = new FakeCollectionProvider("github-actions", new Dictionary<string, string> { ["API_KEY"] = "runtime-value" });
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(runtime);
+        var config = Config(new RepoSecretsConfig
+        {
+            Collections = new Dictionary<string, RepoSecretCollectionConfig>
+            {
+                ["application"] = new()
+                {
+                    ProviderChain =
+                    [
+                        new() { Provider = "auto", Runtime = "local" },
+                        new() { Provider = "auto", Runtime = "github-actions" },
+                    ],
+                    Include = ["API_KEY"],
+                    Required = true,
+                    ExposeInTemplates = true,
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, true, "github-actions", new Dictionary<string, string>(), registry);
+
+        var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal("runtime-value", result.ResolvedValues["API_KEY"]);
+        Assert.Equal(1, runtime.Calls);
+        Assert.Equal("github-actions", resolver.CollectionResolutions["application"].Provider);
+    }
+
+    [Fact]
+    public async Task InactiveAutomaticCollectionRouteDoesNotOwnCommandRequiredMember()
+    {
+        var runtime = new FakeCollectionProvider("github-actions", new Dictionary<string, string> { ["API_KEY"] = "runtime-value" });
+        var registry = new SecretProviderRegistry();
+        registry.Register(runtime);
+        var config = Config(new RepoSecretsConfig
+        {
+            Collections = new Dictionary<string, RepoSecretCollectionConfig>
+            {
+                ["inactive"] = new()
+                {
+                    ProviderChain = [new() { Provider = "auto", Runtime = "local" }],
+                    Include = ["INACTIVE_ONLY"],
+                    Required = false,
+                },
+                ["active"] = new()
+                {
+                    ProviderChain = [new() { Provider = "auto", Runtime = "github-actions" }],
+                    Include = ["API_KEY"],
+                    Required = true,
+                    ExposeInTemplates = true,
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, true, "github-actions", new Dictionary<string, string>(), registry);
+
+        var result = await resolver.PreflightRequiredAsync(
+            ["INACTIVE_ONLY", "API_KEY"],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            Array.Empty<string>(),
+            activateEnvironmentCollections: true,
+            CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Equal("runtime-value", result.ResolvedValues["API_KEY"]);
+        Assert.Equal(1, runtime.Calls);
+        Assert.Contains(result.Errors, error =>
+            error.Message.Contains("INACTIVE_ONLY", StringComparison.Ordinal) &&
+            error.Message.Contains("not defined by an individual secret or collection", StringComparison.Ordinal));
+        Assert.DoesNotContain(result.Errors, error => error.Source == "secrets.collections.inactive");
+    }
+
+    [Fact]
+    public async Task CancellationBeforeAutomaticIndividualRoutePreventsProviderInvocation()
+    {
+        var runtimeProvider = new FakeProvider("github-actions", "must-not-resolve");
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(runtimeProvider);
+        var config = Config(new RepoSecretsConfig
+        {
+            Items = new Dictionary<string, RepoSecretConfig> { ["key"] = new() { Provider = "auto", Env = "REXO_AUTO_CANCELLED" } },
+        });
+        using var resolver = CreateResolver(config, true, "github-actions", new Dictionary<string, string>(), registry);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            resolver.PreflightRequiredAsync(cancellation.Token));
+
+        Assert.Equal(0, runtimeProvider.Calls);
+        Assert.Empty(resolver.ResolvedValues);
+    }
+
+    [Fact]
+    public async Task CancellationBeforeAutomaticCollectionRoutePreventsProviderInvocation()
+    {
+        var runtimeProvider = new FakeCollectionProvider("github-actions", new Dictionary<string, string> { ["API_KEY"] = "must-not-resolve" });
+        var registry = new SecretProviderRegistry();
+        registry.Register(runtimeProvider);
+        var config = Config(new RepoSecretsConfig
+        {
+            Collections = new Dictionary<string, RepoSecretCollectionConfig>
+            {
+                ["application"] = new() { Provider = "auto", Include = ["API_KEY"], Required = true },
+            },
+        });
+        using var resolver = CreateResolver(config, true, "github-actions", new Dictionary<string, string>(), registry);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            resolver.PreflightRequiredAsync(cancellation.Token));
+
+        Assert.Equal(0, runtimeProvider.Calls);
+        Assert.Empty(resolver.ResolvedValues);
+        Assert.Empty(resolver.CollectionResolutions);
+    }
+
+    [Fact]
+    public async Task CancellationDuringAutomaticIndividualProviderStopsFallbackAndPublishesNothing()
+    {
+        var runtimeProvider = new BlockingSecretProvider("github-actions");
+        var laterProvider = new FakeProvider("exec", "must-not-resolve");
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(runtimeProvider);
+        registry.Register(laterProvider);
+        var config = Config(new RepoSecretsConfig
+        {
+            Items = new Dictionary<string, RepoSecretConfig>
+            {
+                ["key"] = new()
+                {
+                    ProviderChain = [new() { Provider = "auto", Env = "REXO_AUTO_CANCEL_DURING" }, new() { Provider = "exec" }],
+                    FallbackToEnvironment = false,
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, true, "github-actions", new Dictionary<string, string>(), registry);
+        using var cancellation = new CancellationTokenSource();
+        var resolution = resolver.PreflightRequiredAsync(cancellation.Token);
+        await runtimeProvider.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resolution);
+
+        Assert.Equal(1, runtimeProvider.Calls);
+        Assert.Equal(0, laterProvider.Calls);
+        Assert.Empty(resolver.ResolvedValues);
+    }
+
+    [Fact]
+    public async Task CancellationDuringAutomaticReferenceResolutionStopsFallbackAndPublishesNothing()
+    {
+        const string reference = "op://synthetic/cancelled/field";
+        var runtimeProvider = new FakeProvider("github-actions", reference);
+        var onePasswordProvider = new BlockingSecretProvider("1password");
+        var laterProvider = new FakeProvider("exec", "must-not-resolve");
+        var registry = new SecretProviderRegistry();
+        registry.Register(runtimeProvider);
+        registry.Register(onePasswordProvider);
+        registry.Register(laterProvider);
+        var config = Config(new RepoSecretsConfig
+        {
+            Items = new Dictionary<string, RepoSecretConfig>
+            {
+                ["key"] = new()
+                {
+                    ProviderChain = [new() { Provider = "auto" }, new() { Provider = "exec" }],
+                    FallbackToEnvironment = false,
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, true, "github-actions", new Dictionary<string, string>(), registry);
+        using var cancellation = new CancellationTokenSource();
+        var resolution = resolver.PreflightRequiredAsync(cancellation.Token);
+        await onePasswordProvider.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resolution);
+
+        Assert.Equal(1, runtimeProvider.Calls);
+        Assert.Equal(1, onePasswordProvider.Calls);
+        Assert.Equal(0, laterProvider.Calls);
+        Assert.Empty(resolver.ResolvedValues);
+    }
+
+    [Fact]
+    public async Task CancellationDuringAutomaticCollectionStopsFallbackAndRegistersNothing()
+    {
+        var runtimeProvider = new BlockingCollectionProvider("github-actions");
+        var laterProvider = new FakeCollectionProvider("exec", new Dictionary<string, string> { ["API_KEY"] = "must-not-resolve" });
+        var registry = new SecretProviderRegistry();
+        registry.Register(new EnvironmentSecretCollectionProvider());
+        registry.Register(runtimeProvider);
+        registry.Register(laterProvider);
+        var config = Config(new RepoSecretsConfig
+        {
+            Collections = new Dictionary<string, RepoSecretCollectionConfig>
+            {
+                ["application"] = new()
+                {
+                    ProviderChain =
+                    [
+                        new() { Provider = "auto" },
+                        new()
+                        {
+                            Provider = "exec",
+                            Settings = new Dictionary<string, JsonElement>
+                            {
+                                ["command"] = JsonSerializer.SerializeToElement("later-tool"),
+                            },
+                        },
+                    ],
+                    Include = ["API_KEY"],
+                    Prefix = "API_",
+                    ExposeInTemplates = true,
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, true, "github-actions", new Dictionary<string, string>(), registry);
+        using var cancellation = new CancellationTokenSource();
+        var resolution = resolver.PreflightRequiredAsync(cancellation.Token);
+        await runtimeProvider.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resolution);
+
+        Assert.Equal(1, runtimeProvider.Calls);
+        Assert.Equal(0, laterProvider.Calls);
+        Assert.Empty(resolver.ResolvedValues);
+        Assert.Empty(resolver.CollectionResolutions);
     }
 
     [Theory]
@@ -753,27 +1596,33 @@ public sealed class AutomaticSecretRoutingTests
         new(config, fileEnvironment, providers ?? SecretProviderRegistry.CreateDefault(),
             new CiInfo(isCi, runtime, null, null, false));
 
-    private sealed class FakeProvider(string type, string? value) : ISecretProvider
+    private sealed class FakeProvider(string type, string? value, string? error = null) : ISecretProvider
     {
         public string Type => type;
         public int Calls { get; private set; }
         public SecretRequest? LastRequest { get; private set; }
+        public List<SecretRequest> Requests { get; } = [];
 
         public Task<SecretResolution> ResolveAsync(SecretRequest request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Calls++;
             LastRequest = request;
+            Requests.Add(request);
             return Task.FromResult(new SecretResolution(
-                request.Name, value is not null, value, Type, "test", value is null ? "provider failed" : null));
+                request.Name, value is not null, value, Type, "test", value is null ? error ?? "provider failed" : null));
         }
     }
 
-    private sealed class FakeCollectionProvider(string type, IReadOnlyDictionary<string, string> members)
+    private sealed class FakeCollectionProvider(
+        string type,
+        IReadOnlyDictionary<string, string> members,
+        bool success = true)
         : ISecretProvider, ISecretCollectionProvider
     {
         public string Type => type;
         public int Calls { get; private set; }
+        public SecretCollectionRequest? LastRequest { get; private set; }
 
         public Task<SecretResolution> ResolveAsync(SecretRequest request, CancellationToken cancellationToken) =>
             Task.FromResult(new SecretResolution(request.Name, false, null, Type, "test"));
@@ -784,7 +1633,46 @@ public sealed class AutomaticSecretRoutingTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             Calls++;
-            return Task.FromResult(new SecretCollectionResolution(true, Type, "test", members));
+            LastRequest = request;
+            return Task.FromResult(new SecretCollectionResolution(
+                success, Type, "test", success ? members : null,
+                error: success ? null : "provider unavailable",
+                failureKind: success ? SecretCollectionFailureKind.None : SecretCollectionFailureKind.ProviderUnavailable));
+        }
+    }
+
+    private sealed class BlockingSecretProvider(string type) : ISecretProvider
+    {
+        public string Type => type;
+        public int Calls { get; private set; }
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<SecretResolution> ResolveAsync(SecretRequest request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            Started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new SecretResolution(request.Name, true, "unreachable", Type, "test");
+        }
+    }
+
+    private sealed class BlockingCollectionProvider(string type) : ISecretProvider, ISecretCollectionProvider
+    {
+        public string Type => type;
+        public int Calls { get; private set; }
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<SecretResolution> ResolveAsync(SecretRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(new SecretResolution(request.Name, false, null, Type, "test"));
+
+        public async Task<SecretCollectionResolution> ResolveCollectionAsync(
+            SecretCollectionRequest request,
+            CancellationToken cancellationToken)
+        {
+            Calls++;
+            Started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new SecretCollectionResolution(true, Type, "test", new Dictionary<string, string>());
         }
     }
 }

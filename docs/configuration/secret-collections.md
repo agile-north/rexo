@@ -67,7 +67,7 @@ Collections can be declared under repository or policy `secrets.collections`, or
 | `mapToEnv` | boolean | `false` | Map imported values to same-name runtime environment variables. |
 | `exposeInTemplates` | boolean | `false` | Make imported members available as `{{secrets.NAME}}`. |
 | `stopOnFirstError` | boolean | `secrets.defaults.stopOnFirstError`, otherwise `false` | Stop after the first applicable candidate failure instead of trying another candidate. |
-| `settings` | object | Unset | Provider-specific settings; override named provider settings. |
+| `settings` | object | Unset | Shared collection settings; override named provider settings for explicit providers. |
 
 Specify at most one of `provider`, `providerRef` and `providerChain`. If none is specified, Rexo uses the applicable `secrets.defaults.providerChain`, then `secrets.defaults.provider`, then `env`. The collection does not inherit individual-secret selectors from the default chain. Individual-secret `cache`, `mapToEnvs`, `env` and `fallbackToEnvironment` are not collection properties. Collection results are execution-scoped snapshots, not individual cache entries.
 
@@ -145,11 +145,47 @@ secrets:
 
 Route-specific filters replace collection filters, including `stripPrefix: false`;
 the automatic route uses those filters rather than any external collection selector.
+For heterogeneous chains, configure external-provider authentication and settings on the
+named provider or on that explicit route. Collection-level settings are shared with
+explicit providers, but automatic routing does not forward unrelated external-provider
+settings or authentication to its environment-backed provider. Automatic routes accept
+`mode: env`; a route explicitly requesting GitLab API or Vault mode is invalid. If shared
+settings are intended for an external provider in the chain, keep the automatic route
+free of those settings.
+
 Fallback remains atomic and `stopOnFirstError` applies to authored routes. Explicit
 providers without collection support still fail validation. Command-required member
 ownership, exclusions, and active-environment precedence follow the same rules as other
-collection routes. To keep logical names consistent, configure equivalent logical
-members for each route.
+collection routes. For predictable atomic fallback, make both candidates independently
+produce the same required logical members. An unrestricted external collection does not
+guarantee equivalent membership to a filtered environment-backed fallback. For example,
+this fragment imports `API_KEY` and `DATABASE_PASSWORD` from either candidate:
+
+```yaml
+secrets:
+  collections:
+    application:
+      providerChain:
+        - provider: 1password
+          selector: "<environment-id>"
+          runtime: local
+          include:
+            - API_KEY
+            - DATABASE_PASSWORD
+
+        - provider: auto
+          prefix: APP_
+          stripPrefix: true
+          include:
+            - APP_API_KEY
+            - APP_DATABASE_PASSWORD
+
+      mapToEnv: true
+```
+
+The 1Password route's members already have the logical names `API_KEY` and
+`DATABASE_PASSWORD`; stripping `APP_` from the automatic route's source names produces
+those same logical names.
 
 Use `rx config explain secrets.collections.application` to inspect authored configuration,
 and `rx secrets doctor` or `rx secrets preflight` for active resolution. Diagnostics show

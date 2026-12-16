@@ -136,7 +136,13 @@ item `env`, item `selector`, logical secret name. Prefer route-specific selector
 environment names in heterogeneous chains: an external path is not automatically
 converted into an environment name. A selected `op://` value uses the existing implicit
 1Password resolution; if it fails, the reference is not returned as a secret and Rexo does
-not fall through to a file value for that selected process variable.
+not fall through to a file value for that selected process variable. Automatic reference
+resolution uses the existing 1Password mechanism in isolation from unrelated item-level
+provider settings or authentication. Its equivalent implicit environment fallback does not
+retry the same failed reference with those unrelated settings. If the implicit fallback
+selects a different environment variable, that lookup remains eligible but still resolves
+references in isolation. Intentionally different explicit routes remain eligible in their
+authored chain order.
 
 `auto` does not discover external stores, select deployment environments, or grant access.
 Configure 1Password, GitLab API/Vault, `exec`, and other external providers explicitly.

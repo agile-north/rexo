@@ -40,6 +40,8 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
 
     private readonly record struct SecretRouteSelection(RepoSecretProviderRouteConfig Route, bool IsImplicitEnvironmentFallback);
 
+    private sealed record RuntimeProviderAttempt(string Provider, string Selector, SecretResolution Resolution);
+
     private sealed record EnvironmentCollectionAttempt(
         string? Selector,
         string? Prefix,
@@ -50,6 +52,11 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
 
     private static bool IsAutomaticProvider(string? provider) =>
         string.Equals(provider, "auto", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsRuntimeBackedIndividualProvider(string provider) =>
+        provider.Equals("github-actions", StringComparison.OrdinalIgnoreCase) ||
+        provider.Equals("azure-devops", StringComparison.OrdinalIgnoreCase) ||
+        provider.Equals("gitlab-ci", StringComparison.OrdinalIgnoreCase);
 
     private string SelectAutomaticProvider(bool collection)
     {
@@ -501,6 +508,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         var eligibleCollections = eligible.ToArray();
         foreach (var (name, collection) in eligibleCollections)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (_registeredCollections.Contains(name))
             {
                 continue;
@@ -760,6 +768,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         SecretCollectionResolution? firstFailure = null;
         foreach (var route in candidates)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!IsCandidateApplicable(route.Runtime))
             {
                 continue;
@@ -843,7 +852,10 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 providerConfig = namedProvider;
             }
 
-            var settings = MergeProviderSettings(providerConfig?.Settings, collection.Settings, route.Settings);
+            var automatic = IsAutomaticProvider(route.Provider);
+            var settings = automatic
+                ? null
+                : MergeProviderSettings(providerConfig?.Settings, collection.Settings, route.Settings);
             var request = new SecretCollectionRequest(
                 collectionName,
                 providerType,
@@ -861,7 +873,6 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 settings is not { Count: > 0 } &&
                 provider is EnvironmentSecretCollectionProvider or GitHubActionsSecretProvider or AzureDevOpsSecretProvider or GitLabCiSecretProvider)
             {
-                var automatic = IsAutomaticProvider(route.Provider);
                 var attempt = new EnvironmentCollectionAttempt(
                     request.Selector, effectivePrefix, effectiveStripPrefix, effectiveInclude, effectiveExclude, automatic);
                 if (environmentAttempts.Any(previous =>
@@ -899,6 +910,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                     route: route.Runtime ?? "default");
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             if (candidate.Success)
             {
                 var processed = await ProcessCollectionCandidateAsync(
@@ -1201,7 +1213,10 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                     providerConfig = configuredProvider;
                 }
 
-                var settings = MergeProviderSettings(providerConfig?.Settings, collection.Settings, route.Settings);
+                var automatic = IsAutomaticProvider(route.Provider);
+                var settings = automatic
+                    ? null
+                    : MergeProviderSettings(providerConfig?.Settings, collection.Settings, route.Settings);
                 if (providerType.Equals("exec", StringComparison.OrdinalIgnoreCase) &&
                     (settings is null ||
                      !settings.TryGetValue("command", out var command) ||
@@ -1229,8 +1244,18 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                     }
                 }
 
-                if ((IsAutomaticProvider(route.Provider) ||
-                    providerType.Equals("gitlab", StringComparison.OrdinalIgnoreCase) ||
+                var automaticSettings = automatic
+                    ? MergeProviderSettings(null, null, route.Settings)
+                    : null;
+                if (automatic &&
+                    automaticSettings?.TryGetValue("mode", out var automaticMode) == true &&
+                    !string.IsNullOrWhiteSpace(automaticMode) &&
+                    !string.Equals(automaticMode, "env", StringComparison.OrdinalIgnoreCase))
+                {
+                    errors.Add(CollectionConfigurationError(name,
+                        $"Automatic environment-backed collection mode '{automaticMode}' is unsupported. Use mode env or move provider-specific settings to the explicit provider route."));
+                }
+                else if ((providerType.Equals("gitlab", StringComparison.OrdinalIgnoreCase) ||
                     providerType.Equals("gitlab-ci", StringComparison.OrdinalIgnoreCase)) &&
                     settings?.TryGetValue("mode", out var mode) == true &&
                     !string.IsNullOrWhiteSpace(mode) &&
@@ -1652,8 +1677,10 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         HashSet<string>? automaticAttempts = hasAutomaticRoute
             ? new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
             : null;
+        List<RuntimeProviderAttempt>? runtimeProviderAttempts = hasAutomaticRoute ? [] : null;
         foreach (var candidate in candidates)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!IsCandidateApplicable(candidate.Route.Runtime))
             {
                 continue;
@@ -1700,21 +1727,33 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             if (automatic)
             {
                 environmentAttempts!.TryGetValue(effectiveEnvName, out var previousEnvironmentAttempt);
+                var previousRuntimeAttempt = runtimeProviderAttempts?.LastOrDefault(attempt =>
+                    attempt.Provider.Equals(providerType, StringComparison.OrdinalIgnoreCase) &&
+                    attempt.Selector.Equals(effectiveEnvName,
+                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))?.Resolution;
                 result = !automaticAttempts!.Add(effectiveEnvName) && previousEnvironmentAttempt is not null
                     ? previousEnvironmentAttempt
                     : await ResolveAutomaticSecretAsync(
-                        name, item, providerType, cachePolicy, effectiveEnvName, previousEnvironmentAttempt, cancellationToken);
+                        name, item, providerType, cachePolicy, effectiveEnvName,
+                        previousEnvironmentAttempt, previousRuntimeAttempt, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
                 if (ReferenceEquals(firstFailure, previousEnvironmentAttempt))
                 {
                     firstFailure = result;
                 }
-                environmentAttempts[effectiveEnvName] = result;
+                environmentAttempts![effectiveEnvName] = result;
             }
             else if (providerType.Equals("env", StringComparison.OrdinalIgnoreCase))
             {
                 var equivalentToAutomatic = candidate.Route.ProviderRef is null &&
                     item.ProviderRef is null && item.Settings is not { Count: > 0 };
-                if (equivalentToAutomatic &&
+                if (candidate.IsImplicitEnvironmentFallback &&
+                    automaticAttempts?.Contains(effectiveEnvName) == true &&
+                    environmentAttempts!.TryGetValue(effectiveEnvName, out var previousAutomaticAttempt))
+                {
+                    result = previousAutomaticAttempt;
+                }
+                else if (equivalentToAutomatic &&
                     automaticAttempts?.Contains(effectiveEnvName) == true &&
                     environmentAttempts!.TryGetValue(effectiveEnvName, out var previous))
                 {
@@ -1724,16 +1763,32 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 {
                     result = await ResolveFromEnvironmentAsync(
                         name, item, providerType, cachePolicy, envName, selector,
-                        safeReferenceErrors: hasAutomaticRoute, cancellationToken: cancellationToken);
+                        safeReferenceErrors: hasAutomaticRoute,
+                        isolateReferenceSettings: candidate.IsImplicitEnvironmentFallback && hasAutomaticRoute,
+                        cancellationToken: cancellationToken);
                     if (equivalentToAutomatic && environmentAttempts is not null)
                     {
                         environmentAttempts[effectiveEnvName] = result;
                     }
                 }
+                cancellationToken.ThrowIfCancellationRequested();
             }
             else
             {
                 result = await ResolveFromProviderAsync(name, item, providerType, cachePolicy, cancellationToken, candidate.Route.ProviderRef, selector);
+                cancellationToken.ThrowIfCancellationRequested();
+                var providerSelector = selector ?? item.Selector ?? item.Env ?? name;
+                if (runtimeProviderAttempts is not null &&
+                    IsRuntimeBackedIndividualProvider(providerType) &&
+                    candidate.Route.ProviderRef is null &&
+                    item.ProviderRef is null &&
+                    item.Settings is not { Count: > 0 } &&
+                    providerSelector.Equals(effectiveEnvName,
+                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                {
+                    runtimeProviderAttempts.Add(new RuntimeProviderAttempt(providerType, providerSelector, result));
+                }
+
                 if (hasAutomaticRoute && !result.Success)
                 {
                     result = result with { Error = $"Secret '{name}' could not be resolved from provider '{providerType}'." };
@@ -1781,8 +1836,10 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         SecretCachePolicy cachePolicy,
         string envName,
         SecretResolution? previousEnvironmentAttempt,
+        SecretResolution? previousRuntimeAttempt,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (providerType.Equals("env", StringComparison.OrdinalIgnoreCase))
         {
             return previousEnvironmentAttempt is not null
@@ -1805,19 +1862,22 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 isolateReferenceSettings: true, cancellationToken: cancellationToken);
         }
 
-        var processResult = await provider.ResolveAsync(
+        var processResult = previousRuntimeAttempt ?? await provider.ResolveAsync(
             new SecretRequest(name, providerType, envName, IsRequired(item), cachePolicy),
             cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         if (processResult.Success && !string.IsNullOrWhiteSpace(processResult.Value))
         {
             var resolved = await ResolveEnvironmentValueAsync(
                 name, item, providerType, cachePolicy, processResult.Value, processResult.Source, envName,
                 safeReferenceErrors: true, isolateReferenceSettings: true, cancellationToken: cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             return resolved.Success && !LooksLikeOnePasswordSelector(processResult.Value)
                 ? resolved with { Cached = cachePolicy.Enabled }
                 : resolved;
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         return previousEnvironmentAttempt is not null
             ? previousEnvironmentAttempt with { Error = $"Environment secret for '{name}' could not be resolved." }
             : await ResolveFromEnvironmentAsync(

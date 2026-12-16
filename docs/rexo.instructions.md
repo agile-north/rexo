@@ -252,7 +252,15 @@ providerChain:
   - provider: 1password
     selector: "<environment-id>"
     runtime: local
+    include:
+      - API_KEY
+      - DATABASE_PASSWORD
   - provider: auto
+    prefix: APP_
+    stripPrefix: true
+    include:
+      - APP_API_KEY
+      - APP_DATABASE_PASSWORD
 ```
 
 These are fragments, not complete configuration files. Automatic collections require a
@@ -261,6 +269,14 @@ only the implicit individual environment fallback, not an explicitly configured 
 route. External stores require explicit configuration; runtime detection is not
 authorization and does not select deployment environments. Do not invent configuration
 fields or use `type: auto` in named providers.
+
+In heterogeneous provider chains, configure external authentication and settings on the
+named provider or its explicit route. Automatic routing does not forward unrelated
+provider settings or authentication to environment-backed retrieval. Selected `op://`
+values use isolated implicit 1Password resolution; a failed selected process reference
+does not fall through to a file value or get retried by an equivalent implicit fallback.
+Configure both candidates to produce equivalent logical members when predictable atomic
+fallback is required.
 
 ```yaml
 secrets:

@@ -920,6 +920,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                     candidate,
                     requiredMembers,
                     cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
                 if (processed.Success)
                 {
                     _collectionCache[collectionName] = processed;
@@ -1346,6 +1347,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         var selectedMemberCount = 0;
         foreach (var (sourceName, sourceValue) in candidateMembers)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!PassesCollectionFilters(sourceName, prefix, includes, excludes, sourceComparer, sourceComparison))
             {
                 continue;
@@ -1396,6 +1398,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                         cancellationToken,
                         providerRefOverride: providerRef,
                         selectorOverride: value);
+                    cancellationToken.ThrowIfCancellationRequested();
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -1430,6 +1433,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             logicalSourceNames.TryAdd(safeName, sourceName);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         var expectedNames = includes is { Count: > 0 }
             ? includes.Where(name =>
                 (string.IsNullOrEmpty(prefix) || name.StartsWith(prefix, sourceComparison)) &&
@@ -1464,6 +1468,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 safeDiagnostic: true);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         return new SecretCollectionResolution(
             true,
             candidate.Provider,

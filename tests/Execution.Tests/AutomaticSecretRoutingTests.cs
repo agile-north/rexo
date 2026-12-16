@@ -1076,6 +1076,66 @@ public sealed class AutomaticSecretRoutingTests
     }
 
     [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task CancellationDuringAutomaticCollectionReferenceResolutionRejectsCandidate(int cancelOnCall)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var runtimeProvider = new FakeCollectionProvider("github-actions", new Dictionary<string, string>
+        {
+            ["APP_FIRST"] = "op://synthetic/first/field",
+            ["APP_LAST"] = "op://synthetic/last/field",
+        });
+        var onePasswordProvider = new CancelOnCallSecretProvider(cancellation, cancelOnCall);
+        var fallbackProvider = new FakeCollectionProvider("exec", new Dictionary<string, string>
+        {
+            ["APP_FIRST"] = "must-not-resolve",
+            ["APP_LAST"] = "must-not-resolve",
+        });
+        var registry = new SecretProviderRegistry();
+        registry.Register(runtimeProvider);
+        registry.Register(onePasswordProvider);
+        registry.Register(fallbackProvider);
+        var config = Config(new RepoSecretsConfig
+        {
+            Collections = new Dictionary<string, RepoSecretCollectionConfig>
+            {
+                ["application"] = new()
+                {
+                    ProviderChain =
+                    [
+                        new() { Provider = "auto" },
+                        new()
+                        {
+                            Provider = "exec",
+                            Settings = new Dictionary<string, JsonElement>
+                            {
+                                ["command"] = JsonSerializer.SerializeToElement("later-tool"),
+                            },
+                        },
+                    ],
+                    Prefix = "APP_",
+                    StripPrefix = true,
+                    Include = ["APP_FIRST", "APP_LAST"],
+                    ExposeInTemplates = true,
+                    MapToEnv = true,
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, true, "github-actions", new Dictionary<string, string>(), registry);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            resolver.PreflightRequiredAsync(cancellation.Token));
+
+        Assert.Equal(1, runtimeProvider.Calls);
+        Assert.Equal(cancelOnCall, onePasswordProvider.Calls);
+        Assert.Equal(0, fallbackProvider.Calls);
+        Assert.Empty(resolver.ResolvedValues);
+        Assert.Empty(resolver.MappedEnvironment);
+        Assert.Empty(resolver.CollectionResolutions);
+    }
+
+    [Theory]
     [InlineData(false, null)]
     [InlineData(true, "github-actions")]
     public async Task AutomaticReferenceUsesExistingOnePasswordResolution(bool isCi, string? runtime)
@@ -1653,6 +1713,26 @@ public sealed class AutomaticSecretRoutingTests
             Started.TrySetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             return new SecretResolution(request.Name, true, "unreachable", Type, "test");
+        }
+    }
+
+    private sealed class CancelOnCallSecretProvider(
+        CancellationTokenSource cancellation,
+        int cancelOnCall) : ISecretProvider
+    {
+        public string Type => "1password";
+        public int Calls { get; private set; }
+
+        public Task<SecretResolution> ResolveAsync(SecretRequest request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            if (Calls == cancelOnCall)
+            {
+                cancellation.Cancel();
+            }
+
+            return Task.FromResult(new SecretResolution(
+                request.Name, true, $"resolved-{Calls}", Type, "synthetic"));
         }
     }
 

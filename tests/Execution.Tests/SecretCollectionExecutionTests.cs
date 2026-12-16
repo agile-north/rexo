@@ -451,6 +451,59 @@ public sealed class SecretCollectionExecutionTests
         }
     }
 
+    [Theory]
+    [InlineData("REXO_AUTOMATION_CONTEXT")]
+    [InlineData("REXO_AUTOMATION_JOB_ID")]
+    [InlineData("REXO_AUTOMATION_ACTOR")]
+    [InlineData("REXO_AUTOMATION_JOB_URL")]
+    public async Task CollectionMappingsCannotOverwriteAutomationRuntimeVariables(string runtimeVariable)
+    {
+        const string prefix = "REXO_TEST_RESERVED_SOURCE_";
+        var sourceName = prefix + runtimeVariable;
+        var original = Environment.GetEnvironmentVariable(sourceName);
+        Environment.SetEnvironmentVariable(sourceName, "synthetic-reserved-mapping-value");
+
+        try
+        {
+            var config = new RepoConfig("collections", [], [])
+            {
+                Secrets = new RepoSecretsConfig
+                {
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                    {
+                        ["application"] = new()
+                        {
+                            Provider = "awx",
+                            Prefix = prefix,
+                            StripPrefix = true,
+                            Include = [sourceName],
+                            MapToEnv = true,
+                        },
+                    },
+                },
+            };
+            using var resolver = new ConfigSecretResolver(
+                config,
+                new Dictionary<string, string>(),
+                SecretProviderRegistry.CreateDefault(),
+                new CiInfo(true, "awx", null, null, false));
+
+            var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+            Assert.False(preflight.Success);
+            Assert.Contains(preflight.Errors, error =>
+                error.Message.Contains("reserved runtime variable", StringComparison.OrdinalIgnoreCase) &&
+                error.Message.Contains(runtimeVariable, StringComparison.Ordinal));
+            Assert.DoesNotContain("synthetic-reserved-mapping-value",
+                string.Join(Environment.NewLine, preflight.Errors.Select(error => error.Message)),
+                StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(sourceName, original);
+        }
+    }
+
     [Fact]
     public async Task ExplicitItemOverridesCollectionMember()
     {
@@ -1118,8 +1171,11 @@ public sealed class SecretCollectionExecutionTests
             Assert.Null(await resolver.GetSecretValueAsync("DATABASE_PASSWORD", CancellationToken.None));
         }
 
-        [Fact]
-        public async Task EnvironmentCollectionFallsBackToFileValueWhenProcessValueIsWhitespace()
+        [Theory]
+        [InlineData("env")]
+        [InlineData("awx")]
+        [InlineData("ansible")]
+        public async Task EnvironmentCollectionFallsBackToFileValueWhenProcessValueIsWhitespace(string providerType)
         {
             const string name = "REXO_COLLECTION_FILE_FALLBACK";
             var original = Environment.GetEnvironmentVariable(name);
@@ -1128,13 +1184,44 @@ public sealed class SecretCollectionExecutionTests
             {
                 var provider = new EnvironmentSecretCollectionProvider();
                 var result = await provider.ResolveCollectionAsync(
-                    new SecretCollectionRequest("application", "env", null, null,
+                    new SecretCollectionRequest("application", providerType, null, null,
                         FileEnvironment: new Dictionary<string, string> { [name] = "file-secret" },
                         Include: [name]),
                     CancellationToken.None);
 
                 Assert.True(result.Success);
                 Assert.Equal("file-secret", result.Members![name]);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(name, original);
+            }
+        }
+
+        [Theory]
+        [InlineData("env")]
+        [InlineData("awx")]
+        [InlineData("ansible")]
+        public async Task EnvironmentCollectionPrefersProcessValueOverFileValue(string providerType)
+        {
+            const string name = "REXO_COLLECTION_PROCESS_PRECEDENCE";
+            var original = Environment.GetEnvironmentVariable(name);
+            Environment.SetEnvironmentVariable(name, "process-secret");
+            try
+            {
+                var provider = new EnvironmentSecretCollectionProvider();
+                var result = await provider.ResolveCollectionAsync(
+                    new SecretCollectionRequest(
+                        "application",
+                        providerType,
+                        null,
+                        null,
+                        FileEnvironment: new Dictionary<string, string> { [name] = "file-secret" },
+                        Include: [name]),
+                    CancellationToken.None);
+
+                Assert.True(result.Success);
+                Assert.Equal("process-secret", Assert.Single(result.Members!).Value);
             }
             finally
             {

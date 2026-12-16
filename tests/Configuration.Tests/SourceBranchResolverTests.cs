@@ -147,6 +147,30 @@ public sealed class SourceBranchResolverTests
         }
     }
 
+    [Fact]
+    public async Task ResolveUsesExplicitSourceBranchForAwxContext()
+    {
+        var originals = CaptureEnvironment();
+        try
+        {
+            ClearEnvironment();
+            Environment.SetEnvironmentVariable("REXO_AUTOMATION_CONTEXT", "awx");
+
+            var result = await SourceBranchResolver.ResolveAsync(
+                CreateConfig(),
+                explicitSourceBranch: "refs/heads/release/1.2",
+                Path.GetTempPath(),
+                CancellationToken.None);
+
+            Assert.Equal("release/1.2", result.Branch);
+            Assert.Equal("cli", result.Source);
+        }
+        finally
+        {
+            RestoreEnvironment(originals);
+        }
+    }
+
     private static RepoConfig CreateConfig() =>
         new("test", new Dictionary<string, RepoCommandConfig>(), new Dictionary<string, string>());
 

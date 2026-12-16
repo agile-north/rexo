@@ -54,6 +54,42 @@ public sealed class CiDetectorTests
         Assert.False(result.IsPullRequest);
     }
 
+    [Fact]
+    public void DetectUsesExplicitAwxWorkflowAndRunNumberBeforeFallbacks()
+    {
+        using var environment = CiEnvironmentVariableScope.CreateIsolatedCiScope();
+        Environment.SetEnvironmentVariable("REXO_AUTOMATION_CONTEXT", "awx");
+        Environment.SetEnvironmentVariable("REXO_AUTOMATION_JOB_ID", "job-1234");
+        Environment.SetEnvironmentVariable("REXO_AUTOMATION_RUN_NUMBER", "42");
+        Environment.SetEnvironmentVariable("REXO_AUTOMATION_JOB_NAME", "Fallback job name");
+        Environment.SetEnvironmentVariable("REXO_AUTOMATION_WORKFLOW_NAME", "Explicit workflow");
+
+        var result = CiDetector.Detect();
+
+        Assert.Equal("job-1234", result.BuildId);
+        Assert.Equal("42", result.RunNumber);
+        Assert.Equal("Explicit workflow", result.WorkflowName);
+        Assert.Equal("Fallback job name", result.JobName);
+    }
+
+    [Fact]
+    public void DetectAcceptsAutomationContextWithoutOptionalMetadata()
+    {
+        using var environment = CiEnvironmentVariableScope.CreateIsolatedCiScope();
+        Environment.SetEnvironmentVariable("REXO_AUTOMATION_CONTEXT", "ansible");
+
+        var result = CiDetector.Detect();
+
+        Assert.False(result.IsCi);
+        Assert.Equal("ansible", result.Provider);
+        Assert.Null(result.BuildId);
+        Assert.Null(result.RunNumber);
+        Assert.Null(result.WorkflowName);
+        Assert.Null(result.JobName);
+        Assert.Null(result.Actor);
+        Assert.Null(result.BuildUrl);
+    }
+
     [Theory]
     [InlineData("GITHUB_ACTIONS", "true", "github-actions")]
     [InlineData("TF_BUILD", "True", "azure-devops")]
@@ -72,6 +108,21 @@ public sealed class CiDetectorTests
 
         Assert.True(result.IsCi);
         Assert.Equal(expectedProvider, result.Provider);
+    }
+
+    [Fact]
+    public void DetectPreservesNamedCiTagContextOverAnsibleMarker()
+    {
+        using var environment = CiEnvironmentVariableScope.CreateIsolatedCiScope();
+        Environment.SetEnvironmentVariable("REXO_AUTOMATION_CONTEXT", "ansible");
+        Environment.SetEnvironmentVariable("TF_BUILD", "True");
+        Environment.SetEnvironmentVariable("BUILD_SOURCEBRANCH", "refs/tags/v1.2.3");
+
+        var result = CiDetector.Detect();
+
+        Assert.True(result.IsCi);
+        Assert.Equal("azure-devops", result.Provider);
+        Assert.Equal("v1.2.3", result.Tag);
     }
 
     [Fact]
@@ -160,6 +211,25 @@ public sealed class CiDetectorTests
         Assert.Null(result.JobName);
         Assert.Null(result.WorkflowName);
         Assert.Null(result.Actor);
+    }
+
+    [Theory]
+    [InlineData("carriage\rreturn")]
+    [InlineData("terminal\u001bescape")]
+    [InlineData("other\u0001control")]
+    [InlineData("next\u0085line")]
+    [InlineData("line\u2028separator")]
+    [InlineData("paragraph\u2029separator")]
+    public void DetectOmitsMetadataContainingUnsafeLineOrControlCharacters(string value)
+    {
+        using var environment = CiEnvironmentVariableScope.CreateIsolatedCiScope();
+        Environment.SetEnvironmentVariable("REXO_AUTOMATION_CONTEXT", "awx");
+        Environment.SetEnvironmentVariable("REXO_AUTOMATION_WORKFLOW_NAME", value);
+
+        var result = CiDetector.Detect();
+
+        Assert.Equal("awx", result.Provider);
+        Assert.Null(result.WorkflowName);
     }
 
     [Theory]

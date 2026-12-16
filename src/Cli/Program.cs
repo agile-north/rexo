@@ -1328,13 +1328,15 @@ public static class Program
         CancellationToken cancellationToken)
     {
         var provider = ResolveCiProvider(ciConfig.Provider, detectedCi);
-        if (string.Equals(ciConfig.Provider, "auto", StringComparison.OrdinalIgnoreCase) && !detectedCi.IsCi)
+        var usesAutomaticProvider = string.IsNullOrWhiteSpace(ciConfig.Provider) ||
+            string.Equals(ciConfig.Provider, "auto", StringComparison.OrdinalIgnoreCase);
+        if (usesAutomaticProvider && !detectedCi.IsCi)
         {
             // No CI context detected and provider is auto: skip silently.
             return;
         }
 
-        if (!string.Equals(ciConfig.Provider, "auto", StringComparison.OrdinalIgnoreCase) &&
+        if (!usesAutomaticProvider &&
             !string.Equals(ciConfig.Provider, detectedCi.Provider, StringComparison.OrdinalIgnoreCase) &&
             detectedCi.IsCi)
         {

@@ -369,13 +369,16 @@ public sealed class RepoConfigurationLoaderSecretsYamlTests
         {
             var config = await RepoConfigurationLoader.LoadAsync(configPath, CancellationToken.None);
 
-            Assert.NotNull(config.Secrets?.Defaults?.ProviderChain);
-            Assert.Equal("awx", config.Secrets.Defaults.ProviderChain[0].Provider);
-            Assert.Equal("awx", config.Secrets.Defaults.ProviderChain[0].Runtime);
-            Assert.Equal("ansible", config.Secrets.Defaults.ProviderChain[1].Provider);
-            Assert.Equal("ansible", config.Secrets.Defaults.ProviderChain[1].Runtime);
-            Assert.Equal("awx", config.Secrets.Collections!["application"].ProviderChain![0].Provider);
-            Assert.Equal("ansible", config.Secrets.Collections["application"].ProviderChain![1].Runtime);
+            var defaultProviderChain = config.Secrets?.Defaults?.ProviderChain;
+            Assert.NotNull(defaultProviderChain);
+            var applicationProviderChain = config.Secrets?.Collections?["application"].ProviderChain;
+            Assert.NotNull(applicationProviderChain);
+            Assert.Equal("awx", defaultProviderChain[0].Provider);
+            Assert.Equal("awx", defaultProviderChain[0].Runtime);
+            Assert.Equal("ansible", defaultProviderChain[1].Provider);
+            Assert.Equal("ansible", defaultProviderChain[1].Runtime);
+            Assert.Equal("awx", applicationProviderChain[0].Provider);
+            Assert.Equal("ansible", applicationProviderChain[1].Runtime);
         }
         finally
         {

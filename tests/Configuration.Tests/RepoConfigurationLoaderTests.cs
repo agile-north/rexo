@@ -43,6 +43,124 @@ public sealed class RepoConfigurationLoaderTests
             Assert.False(config.Runtime.Environment.Inherit);
             Assert.Equal(["APP_CHILD"], config.Runtime.Environment.Allow);
             EnvironmentConfigurationValidator.Validate(config);
+
+            var emptyAllow = await File.ReadAllTextAsync(child);
+            await File.WriteAllTextAsync(child, emptyAllow.Replace(
+                "[\"APP_CHILD\"]",
+                "[]",
+                StringComparison.Ordinal));
+            config = await RepoConfigurationLoader.LoadAsync(child, CancellationToken.None);
+            Assert.Empty(config.Runtime!.Environment!.Allow!);
+            EnvironmentConfigurationValidator.Validate(config);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ReEnablingInheritanceClearsInheritedAllowlistButExplicitContradictionFails()
+    {
+        var root = Path.Join(Path.GetTempPath(), $"rexo-runtime-env-reenable-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Join(root, "base.json"), """
+                {
+                  "$schema": "https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json",
+                  "schemaVersion": "1.0",
+                  "name": "base",
+                  "runtime": { "environment": { "inherit": false, "allow": ["APP_BASE"] } }
+                }
+                """);
+            var child = Path.Join(root, "child.json");
+            await File.WriteAllTextAsync(child, """
+                {
+                  "$schema": "https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json",
+                  "schemaVersion": "1.0",
+                  "name": "child",
+                  "extends": ["base.json"],
+                  "runtime": { "environment": { "inherit": true } }
+                }
+                """);
+            var config = await RepoConfigurationLoader.LoadAsync(child, CancellationToken.None);
+            Assert.True(config.Runtime!.Environment!.Inherit);
+            Assert.Null(config.Runtime.Environment.Allow);
+            EnvironmentConfigurationValidator.Validate(config);
+
+            var explicitConflict = await File.ReadAllTextAsync(child);
+            await File.WriteAllTextAsync(child, explicitConflict.Replace(
+                "\"inherit\": true",
+                "\"inherit\": true, \"allow\": [\"APP_CHILD\"]",
+                StringComparison.Ordinal));
+            config = await RepoConfigurationLoader.LoadAsync(child, CancellationToken.None);
+            Assert.Throws<FormatException>(() => EnvironmentConfigurationValidator.Validate(config));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task RuntimeEnvironmentYamlAndPolicySchemasAcceptControlsAndOptionalMembers()
+    {
+        var root = Path.Join(Path.GetTempPath(), $"rexo-runtime-env-policy-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var configPath = Path.Join(root, "rexo.yaml");
+            await File.WriteAllTextAsync(configPath, """
+                $schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
+                schemaVersion: "1.0"
+                name: yaml-config
+                runtime:
+                  environment:
+                    loadFiles: false
+                    inherit: false
+                    allow: []
+                secrets:
+                  collections:
+                    app:
+                      include: [APP_REQUIRED, APP_OPTIONAL]
+                      optional: [APP_OPTIONAL]
+                      providerChain:
+                        - provider: env
+                          include: [APP_REQUIRED, APP_OPTIONAL]
+                          optional: []
+                """);
+            var config = await RepoConfigurationLoader.LoadAsync(configPath, CancellationToken.None);
+            Assert.False(config.Runtime!.Environment!.LoadFiles);
+            Assert.Empty(config.Runtime.Environment.Allow!);
+            Assert.Equal(["APP_OPTIONAL"], config.Secrets!.Collections!["app"].Optional);
+            Assert.Empty(config.Secrets.Collections["app"].ProviderChain![0].Optional!);
+
+            var policyPath = Path.Join(root, "policy.yaml");
+            await File.WriteAllTextAsync(policyPath, """
+                $schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/policy.schema.json
+                schemaVersion: "1.0"
+                name: env-policy
+                runtime:
+                  environment:
+                    loadFiles: false
+                    inherit: false
+                    allow: [APP_REGION]
+                secrets:
+                  collections:
+                    policy-app:
+                      include: [APP_REQUIRED, APP_OPTIONAL]
+                      optional: [APP_OPTIONAL]
+                      providerChain:
+                        - provider: env
+                          optional: [APP_OPTIONAL]
+                """);
+            var policy = await RepoConfigurationLoader.LoadPolicyAsync(policyPath, CancellationToken.None);
+            Assert.NotNull(policy);
+            Assert.False(policy!.Runtime!.Environment!.LoadFiles);
+            Assert.Equal(["APP_REGION"], policy.Runtime.Environment.Allow);
+            Assert.Equal(["APP_OPTIONAL"], policy.Secrets!.Collections!["policy-app"].Optional);
+            Assert.Equal(["APP_OPTIONAL"], policy.Secrets.Collections["policy-app"].ProviderChain![0].Optional);
         }
         finally
         {
@@ -60,6 +178,39 @@ public sealed class RepoConfigurationLoaderTests
                 Environment = new RepoRuntimeEnvironmentConfig(Allow: ["APP_ALLOWED"]),
             },
         };
+        Assert.Throws<FormatException>(() => EnvironmentConfigurationValidator.Validate(config));
+    }
+
+    [Theory]
+    [InlineData("APP-NAME")]
+    [InlineData("APP NAME")]
+    public void RuntimeEnvironmentAllowRejectsInvalidNames(string name)
+    {
+        var config = new RepoConfig("test", [], [])
+        {
+            Runtime = new RepoRuntimeConfig
+            {
+                Environment = new RepoRuntimeEnvironmentConfig(Inherit: false, Allow: [name]),
+            },
+        };
+
+        Assert.Throws<FormatException>(() => EnvironmentConfigurationValidator.Validate(config));
+    }
+
+    [Fact]
+    public void RuntimeEnvironmentAllowRejectsDuplicateNamesUsingHostComparison()
+    {
+        string[] duplicateNames = OperatingSystem.IsWindows()
+            ? new[] { "APP_VALUE", "app_value" }
+            : ["APP_VALUE", "APP_VALUE"];
+        var config = new RepoConfig("test", [], [])
+        {
+            Runtime = new RepoRuntimeConfig
+            {
+                Environment = new RepoRuntimeEnvironmentConfig(Inherit: false, Allow: duplicateNames),
+            },
+        };
+
         Assert.Throws<FormatException>(() => EnvironmentConfigurationValidator.Validate(config));
     }
 

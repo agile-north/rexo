@@ -3024,14 +3024,15 @@
         "environment": {
           "type": "object",
           "additionalProperties": false,
+          "description": "Automatic repository dotenv loading and ambient environment controls for run steps. These settings do not isolate Rexo-managed processes.",
           "properties": {
-            "loadFiles": { "type": "boolean", "default": true, "description": "Load repository .env files." },
-            "inherit": { "type": "boolean", "default": true, "description": "Inherit the host environment for native run steps." },
+            "loadFiles": { "type": "boolean", "default": true, "description": "Automatically load .env and .rexo/.env for Rexo configuration, providers and run-step overlays." },
+            "inherit": { "type": "boolean", "default": true, "description": "Inherit ambient host variables for native run steps. Containers never receive arbitrary ambient variables." },
             "allow": {
               "type": "array",
               "uniqueItems": true,
               "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
-              "description": "Host environment names to forward to run steps when inheritance is disabled."
+              "description": "Ambient host variable names to allow into native and container run steps when inherit is false."
             }
           }
         },

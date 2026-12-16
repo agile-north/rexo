@@ -73,10 +73,7 @@ internal sealed class EnvironmentSecretCollectionProvider : ISecretProvider, ISe
             }
 
             processNames.TryAdd(name, name);
-            if (value is not null && !string.IsNullOrWhiteSpace(value))
-            {
-                selected.TryAdd(name, (processNames[name], value));
-            }
+            selected.TryAdd(name, (processNames[name], value ?? string.Empty));
         }
 
         if (request.FileEnvironment is { Count: > 0 })
@@ -85,13 +82,13 @@ internal sealed class EnvironmentSecretCollectionProvider : ISecretProvider, ISe
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (string.IsNullOrWhiteSpace(name) ||
-                    !IsSelected(name, request, sourceComparer, sourceComparison) ||
-                    string.IsNullOrWhiteSpace(value))
+                    !IsSelected(name, request, sourceComparer, sourceComparison))
                 {
                     continue;
                 }
 
-                if (!selected.ContainsKey(name))
+                if (!selected.TryGetValue(name, out var processValue) ||
+                    string.IsNullOrWhiteSpace(processValue.Value))
                 {
                     var effectiveName = processNames.TryGetValue(name, out var processName)
                         ? processName

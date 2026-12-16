@@ -249,11 +249,26 @@ commands:
 This fragment maps source `APP_API_KEY` to logical/runtime `API_KEY`. Mapping and template exposure (`exposeInTemplates: true`) independently default to false. Requiredness follows `secrets.defaults.required` (otherwise true). Env-backed collections require `prefix` or `include`. Provider-chain fallback is atomic; explicit items override collections, then active environment collections override repository collections. Prefer explicit includes for predictable candidate completeness; ambiguous collections may satisfy command requirements collectively. Do not assume a stripped prefix establishes exclusive ownership. Use `rx secrets doctor` and `rx secrets preflight` for active diagnostics, not passive inspection.
 
 An `optional` list may name included source members allowed to be absent; `include`
-alone remains all-required. To restrict native and container run-step environments,
-set `runtime.environment.loadFiles: false` and `inherit: false`, and explicitly
-list allowed ambient names under `allow`. Providers retain their own bootstrap
-environment. These controls are not a sandbox and do not prevent an application
-from reading files or loading its own dotenv files.
+alone remains all-required. Optional values are imported when present but are not
+synthesized when absent, and a required command consumer still fails if its
+logical secret is unresolved. A successful empty collection is accepted only
+when all effective included members are optional and terminates that provider
+chain; provider failures are never treated as empty success. A route's explicit
+`optional: []` clears collection-level optional members.
+
+Runtime environment controls are opt-in. `loadFiles: false` disables Rexo's
+automatic `.env` and `.rexo/.env` loading without disabling ambient inheritance;
+`inherit: false` disables ambient variables for native run steps and limits
+container ambient values to explicit `allow` names, without disabling dotenv
+overlays. Defaults and `.env` then `.rexo/.env` precedence remain unchanged when
+omitted. Mapped secrets, Rexo-managed values and explicit container overrides
+retain their normal precedence. Secret providers and other Rexo-managed tools
+keep their own environment access so bootstrap credentials are not removed from
+them by run-step isolation. These controls are not a sandbox: trusted commands
+can read accessible files, applications can load dotenv themselves, and image
+variables and mounted files remain accessible. See [runtime controls](configuration/runtime.md#runtimeenvironment)
+and [collection fallback](configuration/secret-collections.md#requiredness-fallback-and-precedence)
+for full merge and limitation details.
 
 For 1Password use `provider: 1password` and `selector: "<environment-id>"` with CLI 2.43.0 or later. Local authenticated retrieval and the response shape were live-verified. Service-account and Connect modes, non-concealed values, actual multiline/leading/trailing whitespace, and direct template rendering remain separately unverified.
 

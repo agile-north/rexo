@@ -9,6 +9,139 @@ using Rexo.Execution.Secrets;
 public sealed class SecretCollectionExecutionTests
 {
     [Fact]
+    public async Task SuccessfulAllOptionalEmptyCollectionStopsFallbackChain()
+    {
+        var empty = new FakeCollectionProvider("empty", new Dictionary<string, string>());
+        var later = new FakeCollectionProvider("later", new Dictionary<string, string> { ["APP_OPTIONAL"] = "later-value" });
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(empty);
+        registry.Register(later);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = new()
+                    {
+                        Include = ["APP_OPTIONAL"],
+                        Optional = ["APP_OPTIONAL"],
+                        ProviderChain =
+                        [
+                            new RepoSecretCollectionRouteConfig { Provider = "empty" },
+                            new RepoSecretCollectionRouteConfig { Provider = "later" },
+                        ],
+                    },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.True(preflight.Success);
+        Assert.Equal(1, empty.Calls);
+        Assert.Equal(0, later.Calls);
+        Assert.False(resolver.CollectionResolutions["application"].Members!.Any());
+    }
+
+    [Fact]
+    public async Task OptionalMemberDoesNotMakeProviderFailureSuccessful()
+    {
+        var provider = new FailingCollectionProvider("failing");
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(provider);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = new()
+                    {
+                        Provider = "failing",
+                        Include = ["APP_OPTIONAL"],
+                        Optional = ["APP_OPTIONAL"],
+                    },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.False(preflight.Success);
+        Assert.Equal(SecretCollectionFailureKind.ProviderUnavailable, resolver.CollectionResolutions["application"].FailureKind);
+    }
+
+    [Fact]
+    public async Task PresentInvalidOptionalValueRemainsInvalid()
+    {
+        var provider = new FakeCollectionProvider("custom", new Dictionary<string, string> { ["APP_OPTIONAL"] = " \t " });
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(provider);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = new()
+                    {
+                        Provider = "custom",
+                        Include = ["APP_OPTIONAL"],
+                        Optional = ["APP_OPTIONAL"],
+                    },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.False(preflight.Success);
+        Assert.Equal(SecretCollectionFailureKind.InvalidMemberValue, resolver.CollectionResolutions["application"].FailureKind);
+    }
+
+    [Fact]
+    public async Task RouteLevelEmptyOptionalListClearsInheritedOptionalMembers()
+    {
+        var empty = new FakeCollectionProvider("empty", new Dictionary<string, string>());
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(empty);
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = new()
+                    {
+                        Include = ["APP_REQUIRED", "APP_OPTIONAL"],
+                        Optional = ["APP_OPTIONAL"],
+                        ProviderChain =
+                        [
+                            new RepoSecretCollectionRouteConfig
+                            {
+                                Provider = "empty",
+                                Include = ["APP_OPTIONAL"],
+                                Optional = [],
+                            },
+                        ],
+                    },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+
+        var preflight = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.False(preflight.Success);
+        Assert.Equal(SecretCollectionFailureKind.MissingSource, resolver.CollectionResolutions["application"].FailureKind);
+        Assert.Equal(1, empty.Calls);
+    }
+
+    [Fact]
     public async Task EntirelyOptionalIncludeMayResolveEmptyButLegacyIncludeFails()
     {
         var provider = new FakeCollectionProvider("custom", new Dictionary<string, string>());

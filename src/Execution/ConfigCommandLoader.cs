@@ -260,9 +260,9 @@ public sealed class ConfigCommandLoader
             normalizedCommandConfig.MaxDepth ?? globalMaxDepth);
         var gitInfo = await Git.GitDetector.DetectAsync(repositoryRoot, cancellationToken);
         var ciInfo = CiDetector.Detect();
-        var fileEnvironment = config.Runtime?.Environment?.LoadFiles == false
-            ? new Dictionary<string, string>(StringComparer.Ordinal)
-            : RepositoryEnvironmentFiles.Load(repositoryRoot);
+        var fileEnvironment = RepositoryEnvironmentFiles.Load(
+            repositoryRoot,
+            config.Runtime?.Environment?.LoadFiles != false);
         var secretConfig = commandConfig.UsesEnvironment == true
             ? config
             : config with

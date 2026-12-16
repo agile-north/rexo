@@ -71,7 +71,7 @@ Collections can be declared under repository or policy `secrets.collections`, or
 
 Specify at most one of `provider`, `providerRef` and `providerChain`. If none is specified, Rexo uses the applicable `secrets.defaults.providerChain`, then `secrets.defaults.provider`, then `env`. The collection does not inherit individual-secret selectors from the default chain. Individual-secret `cache`, `mapToEnvs`, `env` and `fallbackToEnvironment` are not collection properties. Collection results are execution-scoped snapshots, not individual cache entries.
 
-Each `providerChain` route requires exactly one of `provider` and `providerRef`. Routes support `selector`, `runtime`, `prefix`, `stripPrefix`, `include`, `optional`, `exclude` and `settings` overrides. Runtime values are `any` (default), `local`, `ci`, `unknown`, `github-actions`, `azure-devops`, `gitlab-ci` and `bitbucket-pipelines`. Runtime selectors do not imply the existence of a matching secret provider. Settings merge from named provider to collection to route; route filters replace their collection counterparts, including an explicit `stripPrefix: false`.
+Each `providerChain` route requires exactly one of `provider` and `providerRef`. Routes support `selector`, `runtime`, `prefix`, `stripPrefix`, `include`, `optional`, `exclude` and `settings` overrides. Runtime values are `any` (default), `local`, `ci`, `unknown`, `github-actions`, `azure-devops`, `gitlab-ci` and `bitbucket-pipelines`. Runtime selectors do not imply the existence of a matching secret provider. Settings merge from named provider to collection to route; route filters replace their collection counterparts, including an explicit `stripPrefix: false` or `optional: []`.
 
 ## Provider capabilities
 
@@ -110,6 +110,40 @@ secrets:
 This example assumes the default provider is `env`. If you change the global provider default, specify `provider: env` explicitly. Process values take precedence over non-empty file-backed values (see [template environment sources](templates.md#template-variable-source)). Prefix or include is mandatory for environment-backed providers; importing the entire ambient process environment as a collection is not supported.
 
 A selected environment-backed value beginning with `op://` is resolved through the existing implicit 1Password single-secret mechanism; a non-environment provider's returned string is not recursively interpreted as an `op://` reference.
+
+### Isolated run steps with provider-backed mappings
+
+The provider resolves in Rexo's environment, while only explicitly mapped
+members are materialized for the run step:
+
+```yaml
+runtime:
+  environment:
+    loadFiles: false
+    inherit: false
+    allow: []
+secrets:
+  collections:
+    application:
+      provider: 1password
+      selector: "<environment-id>"
+      include: [APP_API_KEY, APP_DEPLOY_REGION]
+      optional: [APP_DEPLOY_REGION]
+      mapToEnv: true
+commands:
+  deploy:
+    requiredSecrets: [APP_API_KEY]
+    steps:
+      - run: ./deploy.sh
+```
+
+The provider's bootstrap credentials remain available to the provider but are
+not forwarded to the isolated application unless separately allowed or mapped.
+An absent `APP_DEPLOY_REGION` is not created in the run-step environment.
+`APP_API_KEY` remains required by the command; if it is unavailable, preflight
+fails. This limits the materialized run-step environment, not the authority of
+trusted commands: accessible files, application-loaded dotenv files, container
+image variables and mounts remain available.
 
 ### 1Password Developer Environments
 
@@ -197,7 +231,7 @@ Rexo applies source-name filters before transforming names:
 
 For example, `prefix: APP_`, `include: [APP_API_KEY, APP_DATABASE_PASSWORD, APP_UNUSED]`, `exclude: [APP_UNUSED]` and `stripPrefix: true` require the source members `APP_API_KEY` and `APP_DATABASE_PASSWORD` and import `API_KEY` and `DATABASE_PASSWORD`.
 
-Filters are literal names or prefixes, not glob patterns. Omit unused lists; empty include/exclude lists, duplicates, blank names and control characters are invalid. `optional` entries must be included source names not eliminated by the other filters. Source matching is case-sensitive except for environment-backed sources on Windows. Logical names are case-insensitive across the entire Rexo secret namespace. Empty/whitespace-only selected values are rejected; valid values are not intentionally trimmed. A candidate with no usable members is incomplete unless every included member is optional.
+Filters are literal names or prefixes, not glob patterns. Omit unused lists; empty include/exclude lists, duplicates, blank names and control characters are invalid. `optional` entries must be included source names not eliminated by the other filters, and must be validated against each route's effective `include`, `prefix` and `exclude` overrides. Source matching is case-sensitive except for environment-backed sources on Windows. Logical names are case-insensitive across the entire Rexo secret namespace. Empty/whitespace-only selected values are rejected; valid values are not intentionally trimmed. A candidate with no usable members is incomplete unless every effective included member is optional.
 
 For runtime mappings, use portable names beginning with a letter or underscore and containing only ASCII letters, digits and underscores. Template-exposed names cannot contain dots, braces or pipes. Rexo rejects reserved runtime mappings (including `REXO`/`REXO_*`, the configured CI output prefix and configured source-branch variable).
 
@@ -205,7 +239,9 @@ For runtime mappings, use portable names beginning with a letter or underscore a
 
 A required collection is resolved in preflight; an optional collection may be activated by required consumers, runtime mapping, template exposure, active diagnostics or on-demand resolution. A required consumer still fails if its logical secret cannot be resolved. Every effective included member not listed in `optional` must be present for a candidate to be complete, even if the final logical member is overridden by an individual item. An absent optional member is not mapped. Existing `include` lists remain all-required when `optional` is omitted.
 
-Candidates are tried in declared order, skipping routes that do not match the current runtime. An incomplete candidate may fall back to the next applicable route unless `stopOnFirstError` is enabled. Rexo never merges members from multiple candidates of the same collection. Invalid configuration, unsupported capabilities, unsafe mappings and cancellation are not recoverable fallback cases. There is no implicit ambient environment fallback for collections; declare the appropriate env route.
+Candidates are tried in declared order, skipping routes that do not match the current runtime. An incomplete candidate missing required members may fall back to the next applicable route unless `stopOnFirstError` is enabled. Rexo never merges members from multiple candidates of the same collection. A successfully resolved candidate with all required members is complete even if optional members are absent. When every effective included member is optional, a provider that successfully resolves the collection but returns no selected members is a successful empty collection; it terminates the chain rather than trying later providers to discover additional optional values. This does not turn an unavailable provider, missing source, authentication failure, malformed output, invalid configuration, unsafe mapping or cancellation into an empty success. Invalid configuration, unsupported capabilities, unsafe mappings and cancellation are not recoverable fallback cases. There is no implicit ambient environment fallback for collections; declare the appropriate env route.
+
+An optional member is imported normally if present, but is never synthesized, mapped or exposed when absent. Optionality only relaxes collection-source completeness; a command that explicitly requires the corresponding logical secret still fails if it cannot be resolved. Present but invalid values remain invalid regardless of optionality.
 
 Command-required members participate in candidate completeness when ownership is established. Explicit inclusion and unstripped prefix rules establish claims; prefix-stripped collections can be potential owners. Applicable routes and exclusions are considered in the active collection scope. A uniquely established owner, or a sole potential owner when no known owner exists, must satisfy its outstanding command-required members. Independent or ambiguous collections can collectively satisfy required names through discovery; final logical registry validation is authoritative. An unrestricted remote collection does not automatically own every required name. Use explicit includes for predictable completeness.
 

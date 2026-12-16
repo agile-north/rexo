@@ -35,9 +35,62 @@ external or persistent writes; read-only checks and planning continue normally.
 ## `runtime.environment`
 
 By default Rexo loads `.env` and `.rexo/.env`, and native run steps inherit the
-host environment. Opt in to a restricted run-step environment with:
+host environment. Container run steps do not forward arbitrary host variables.
+These defaults are unchanged when `runtime.environment` is omitted.
+
+Disable automatic loading of both repository dotenv files independently of
+ambient inheritance:
 
 ```yaml
+runtime:
+  environment:
+    loadFiles: false
+```
+
+Opt in to a restricted native and container run-step environment with:
+
+```yaml
+runtime:
+  environment:
+    inherit: false
+    allow: [APP_REGION]
+```
+
+`loadFiles` (default: `true`) controls Rexo's automatic loading of both
+repository files. `inherit` (default: `true`) controls inherited ambient
+variables for native run steps. `allow` selects ambient names to materialise
+when `inherit: false`; an absent allowed name remains absent. `allow` requires
+`inherit: false`. These controls are independent: setting `loadFiles: false`
+does not disable inheritance, and setting `inherit: false` does not disable
+dotenv overlays.
+
+The run-step overlay precedence is:
+
+1. Inherited ambient variables, or explicitly allowed ambient variables when
+   inheritance is disabled. Containers never receive arbitrary ambient values.
+2. Essential native variables (`PATH`, and on Windows `SystemRoot`, `COMSPEC`,
+   `TEMP` and `TMP`), without replacing an explicitly selected value.
+3. Repository dotenv values, with `.rexo/.env` taking precedence over `.env`,
+   when `loadFiles` is enabled.
+4. Mapped secrets.
+5. Rexo-managed runtime variables.
+6. Explicit `container.env` values for containers only.
+
+Native variable names follow host semantics: case-insensitive on Windows and
+case-sensitive on Linux/macOS. Container environment keys remain
+case-sensitive on every host. An explicitly empty `allow: []` clears inherited
+allowlist entries. Runtime settings merge field-by-field: omitted child fields
+inherit, explicit `false` is retained, and a child allowlist replaces its
+parent. A child setting `inherit: true` without an `allow` field clears an
+inherited allowlist because allowlists only apply with inheritance disabled.
+Explicitly setting both `inherit: true` and `allow` is invalid.
+
+The same configuration is available in reusable policies. For example:
+
+```yaml
+$schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/policy.schema.json
+schemaVersion: "1.0"
+name: restricted-run-steps
 runtime:
   environment:
     loadFiles: false
@@ -45,21 +98,20 @@ runtime:
     allow: [APP_REGION]
 ```
 
-`loadFiles: false` disables Rexo's automatic loading of both repository files.
-`inherit: false` clears inherited variables from native run steps and forwards
-only `allow` names, mapped secrets, and Rexo-managed variables. Native execution
-also retains `PATH` and, on Windows, `SystemRoot`, `COMSPEC`, `TEMP`, and `TMP`.
-Container run steps receive allowed names, mapped secrets, Rexo variables and
-explicit `container.env`; image-defined variables remain. `allow` requires
-`inherit: false`; absent names remain absent. File loading and inheritance are
-independent settings, so disable both when both boundaries are needed.
+Reference the policy from the repository's `policySources`. Policy values are
+defaults; repository values override them field-by-field using the same merge
+rules.
 
 Secret providers still run in Rexo's environment and can read their bootstrap
-credentials and approved env-backed collection members. These settings are not
-a sandbox: providers, Docker and other Rexo-managed tools can inherit the host
-environment, templates can access environment values, and an application can
-read mounted files or load dotenv files itself. Only authorize trusted commands
-and images, and avoid passing credentials through command text.
+credentials and approved env-backed collection members, independently of the
+run-step environment. Explicitly allowed or mapped values can still be exposed
+to a run step. Templates retain their existing environment access contract.
+These settings are not a sandbox: trusted commands can read accessible files,
+applications can load dotenv files themselves, container image variables and
+mounted files remain accessible, and Rexo-managed tools retain their own
+environment access. Secret masking does not guarantee against disclosure. Only
+authorize trusted commands and images, and avoid passing credentials through
+command text.
 
 ## `runtime.commands`
 

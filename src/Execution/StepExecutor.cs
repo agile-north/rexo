@@ -417,17 +417,14 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
             if (debugEnabled)
             {
                 Console.WriteLine($"[debug] Container invocation: docker {string.Join(" ", dockerArgs.Select(arg => QuoteForDebug(SecretMasker.Mask(arg, secrets))))}");
-                Console.WriteLine($"[debug] Container env materialization: selected host+file+runtime+container.env (effective={containerEnvironment.Count}, file={context.FileEnvironment.Count}, containerOverrides={(container.Env?.Count ?? 0)})");
+                Console.WriteLine($"[debug] Container env materialization: selected ambient-allowlist+file+mapped-secret+runtime+container.env (effective={containerEnvironment.Count}, file={context.FileEnvironment.Count}, containerOverrides={(container.Env?.Count ?? 0)})");
             }
 
             var result = await ShellRunner.RunProcessAsync(
                 ResolveDockerCommand(),
                 dockerArgs,
                 context.RepositoryRoot,
-                environment: containerEnvironment.ToDictionary(
-                    entry => entry.Key,
-                    entry => (string?)entry.Value,
-                    StringComparer.Ordinal),
+                environment: containerEnvironment,
                 onStdout: line => Console.WriteLine($"    {SecretMasker.Mask(line, secrets)}"),
                 cancellationToken: cancellationToken);
 
@@ -575,7 +572,7 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
         string command,
         StepContainerDefinition container,
         ExecutionContext context,
-        IReadOnlyDictionary<string, string> containerEnvironment,
+        IReadOnlyDictionary<string, string?> containerEnvironment,
         IReadOnlyList<ResolvedContainerMount> mounts)
     {
         var args = new List<string>
@@ -1129,35 +1126,11 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
         return string.IsNullOrWhiteSpace(configured) ? "docker" : configured;
     }
 
-    private static Dictionary<string, string> BuildContainerEnvironment(
+    internal static Dictionary<string, string?> BuildContainerEnvironment(
         ExecutionContext context,
         StepContainerDefinition container)
     {
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
-
-        if (!context.InheritRuntimeEnvironment)
-        {
-            AddAllowedRuntimeEnvironment(env, context);
-        }
-
-        if (context.LoadEnvironmentFiles)
-        {
-            foreach (var (key, value) in context.FileEnvironment)
-            {
-                env[key] = value;
-            }
-        }
-
-        foreach (var (key, value) in context.MappedSecretEnvironment)
-        {
-            env[key] = value;
-        }
-
-        foreach (var (key, value) in BuildRexoStepEnvironment(context))
-        {
-            env[key] = value;
-        }
-
+        var env = BuildRunStepEnvironment(context, StringComparer.Ordinal, isContainer: true);
         if (container.Env is { Count: > 0 })
         {
             foreach (var (key, value) in container.Env)
@@ -1169,26 +1142,40 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
         return env;
     }
 
-    private static Dictionary<string, string?> BuildNativeRunEnvironment(ExecutionContext context)
+    internal static Dictionary<string, string?> BuildNativeRunEnvironment(ExecutionContext context)
     {
-        var env = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        return BuildRunStepEnvironment(context, comparer, isContainer: false);
+    }
+
+    private static Dictionary<string, string?> BuildRunStepEnvironment(
+        ExecutionContext context,
+        StringComparer comparer,
+        bool isContainer)
+    {
+        var env = new Dictionary<string, string?>(comparer);
         if (!context.InheritRuntimeEnvironment)
         {
-            var allowed = new Dictionary<string, string>(StringComparer.Ordinal);
-            AddAllowedRuntimeEnvironment(allowed, context);
-            foreach (var (key, value) in allowed)
+            foreach (var name in context.AllowedRuntimeEnvironment)
             {
-                env[key] = value;
+                var allowedValue = Environment.GetEnvironmentVariable(name);
+                if (allowedValue is not null)
+                {
+                    env[name] = allowedValue;
+                }
             }
 
-            foreach (var name in OperatingSystem.IsWindows()
-                ? WindowsEssentialEnvironment
-                : UnixEssentialEnvironment)
+            if (!isContainer)
             {
-                var value = Environment.GetEnvironmentVariable(name);
-                if (value is not null)
+                foreach (var name in OperatingSystem.IsWindows()
+                    ? WindowsEssentialEnvironment
+                    : UnixEssentialEnvironment)
                 {
-                    env.TryAdd(name, value);
+                    var value = Environment.GetEnvironmentVariable(name);
+                    if (value is not null)
+                    {
+                        env.TryAdd(name, value);
+                    }
                 }
             }
         }
@@ -1212,20 +1199,6 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
         }
 
         return env;
-    }
-
-    private static void AddAllowedRuntimeEnvironment(
-        Dictionary<string, string> env,
-        ExecutionContext context)
-    {
-        foreach (var name in context.AllowedRuntimeEnvironment)
-        {
-            var value = Environment.GetEnvironmentVariable(name);
-            if (value is not null)
-            {
-                env[name] = value;
-            }
-        }
     }
 
     private static Dictionary<string, string> BuildRexoStepEnvironment(ExecutionContext context)

@@ -6,6 +6,67 @@ using Rexo.Cli;
 public sealed class RuntimeEnvironmentIsolationTests
 {
     [Fact]
+    public async Task FileLoadingAndAmbientInheritanceCanBeDisabledIndependently()
+    {
+        var root = Path.Join(Path.GetTempPath(), $"rexo-independent-env-controls-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        var oldDirectory = Environment.CurrentDirectory;
+        const string ambientName = "APP_CONTROL_AMBIENT";
+        const string dotenvName = "APP_CONTROL_DOTENV";
+        const string nestedName = "APP_CONTROL_NESTED";
+        var names = new[] { ambientName, dotenvName, nestedName };
+        var previous = names.ToDictionary(name => name, Environment.GetEnvironmentVariable, StringComparer.Ordinal);
+        var command = OperatingSystem.IsWindows() ? "set > observed.txt" : "env > observed.txt";
+        try
+        {
+            Environment.SetEnvironmentVariable(ambientName, "ambient-value");
+            Environment.SetEnvironmentVariable(dotenvName, null);
+            Environment.SetEnvironmentVariable(nestedName, null);
+            var scenarios = new[]
+            {
+                (Name: "files-off", LoadFiles: false, Inherit: true, Ambient: true, Dotenv: false),
+                (Name: "inheritance-off", LoadFiles: true, Inherit: false, Ambient: false, Dotenv: true),
+            };
+            foreach (var scenario in scenarios)
+            {
+                var scenarioRoot = Path.Join(root, scenario.Name);
+                Directory.CreateDirectory(Path.Join(scenarioRoot, ".rexo"));
+                await File.WriteAllTextAsync(Path.Join(scenarioRoot, ".env"), "APP_CONTROL_DOTENV=from-root-file\n");
+                await File.WriteAllTextAsync(Path.Join(scenarioRoot, ".rexo", ".env"), "APP_CONTROL_NESTED=from-nested-file\n");
+                await File.WriteAllTextAsync(Path.Join(scenarioRoot, "rexo.yaml"), $$"""
+                    $schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
+                    schemaVersion: "1.0"
+                    name: independent-env-controls
+                    runtime:
+                      environment:
+                        loadFiles: {{scenario.LoadFiles.ToString().ToLowerInvariant()}}
+                        inherit: {{scenario.Inherit.ToString().ToLowerInvariant()}}
+                    commands:
+                      probe:
+                        steps:
+                          - run: {{command}}
+                    """);
+
+                Environment.CurrentDirectory = scenarioRoot;
+                Assert.Equal(0, await Program.ExecuteAsync(["run", "probe"], CancellationToken.None));
+                var observed = await File.ReadAllTextAsync(Path.Join(scenarioRoot, "observed.txt"));
+                Assert.Equal(scenario.Ambient, observed.Contains($"{ambientName}=", StringComparison.OrdinalIgnoreCase));
+                Assert.Equal(scenario.Dotenv, observed.Contains("APP_CONTROL_DOTENV=", StringComparison.OrdinalIgnoreCase));
+                Assert.Equal(scenario.Dotenv, observed.Contains("APP_CONTROL_NESTED=", StringComparison.OrdinalIgnoreCase));
+            }
+        }
+        finally
+        {
+            Environment.CurrentDirectory = oldDirectory;
+            foreach (var (name, value) in previous)
+            {
+                Environment.SetEnvironmentVariable(name, value);
+            }
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task LegacyRunStillInheritsAmbientAndBothEnvironmentFiles()
     {
         var root = Path.Join(Path.GetTempPath(), $"rexo-legacy-env-{Guid.NewGuid():N}");

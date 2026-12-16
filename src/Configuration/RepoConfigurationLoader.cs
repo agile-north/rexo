@@ -730,7 +730,7 @@ public sealed partial class RepoConfigurationLoader
         return new RepoRuntimeEnvironmentConfig(
             LoadFiles: child.LoadFiles ?? @base.LoadFiles,
             Inherit: child.Inherit ?? @base.Inherit,
-            Allow: child.Allow ?? @base.Allow);
+            Allow: child.Allow ?? (child.Inherit == true ? null : @base.Allow));
     }
 
     private static RepoPushConfig? MergePushConfig(RepoPushConfig? @base, RepoPushConfig? child)

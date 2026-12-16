@@ -230,6 +230,95 @@ public sealed class PushGateTests
     }
 
     [Theory]
+    [InlineData("awx")]
+    [InlineData("ansible")]
+    public async Task AutomationMarkersDoNotGrantPublicationWithoutConfirmationOrOverrideBranchPolicy(string context)
+    {
+        using var environment = CiEnvironmentVariableScope.CreateIsolatedCiScope();
+        Environment.SetEnvironmentVariable("REXO_AUTOMATION_CONTEXT", context);
+        var provider = new RecordingArtifactProvider("docker");
+        var config = new RepoConfig(
+            "test",
+            new Dictionary<string, RepoCommandConfig>
+            {
+                ["push"] = new("push", [], [new(Id: "push", Uses: "builtin:push-artifacts")]),
+            },
+            new Dictionary<string, string>())
+        {
+            Artifacts = [new RepoArtifactConfig("docker", "a")],
+            Runtime = new RepoRuntimeConfig(
+                Push: new RepoPushConfig(Branches: ["main"])),
+        };
+        var (executor, _) = CreateExecutor(provider, config);
+
+        var unconfirmed = await ExecuteAsync(executor, "push");
+
+        Assert.True(unconfirmed.Success);
+        Assert.Empty(provider.PushedArtifacts);
+        Assert.Contains("use --confirm locally", unconfirmed.PushDecisions[0].Reason, StringComparison.OrdinalIgnoreCase);
+
+        var confirmed = await ExecuteAsync(
+            executor,
+            "push",
+            new Dictionary<string, string?> { ["confirm"] = "true" },
+            Path.GetTempPath());
+
+        Assert.True(confirmed.Success);
+        Assert.Empty(provider.PushedArtifacts);
+        Assert.Contains("branch is unknown", confirmed.PushDecisions[0].Reason, StringComparison.OrdinalIgnoreCase);
+
+        var disabledProvider = new RecordingArtifactProvider("docker");
+        var disabledConfig = config with
+        {
+            Runtime = new RepoRuntimeConfig(
+                Push: new RepoPushConfig(Enabled: false)),
+        };
+        var (disabledExecutor, _) = CreateExecutor(disabledProvider, disabledConfig);
+        var disabled = await ExecuteAsync(
+            disabledExecutor,
+            "push",
+            new Dictionary<string, string?> { ["confirm"] = "true" },
+            Path.GetTempPath());
+
+        Assert.True(disabled.Success);
+        Assert.Empty(disabledProvider.PushedArtifacts);
+        Assert.Contains("disabled", disabled.PushDecisions[0].Reason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task GitHubPullRequestRemainsAuthoritativeWhenAwxMarkerIsAlsoPresent()
+    {
+        using var environment = CiEnvironmentVariableScope.CreateIsolatedCiScope();
+        Environment.SetEnvironmentVariable("REXO_AUTOMATION_CONTEXT", "awx");
+        Environment.SetEnvironmentVariable("GITHUB_ACTIONS", "true");
+        Environment.SetEnvironmentVariable("GITHUB_EVENT_NAME", "pull_request");
+        var provider = new RecordingArtifactProvider("docker");
+        var config = new RepoConfig(
+            "test",
+            new Dictionary<string, RepoCommandConfig>
+            {
+                ["push"] = new("push", [], [new(Id: "push", Uses: "builtin:push-artifacts")]),
+            },
+            new Dictionary<string, string>())
+        {
+            Artifacts = [new RepoArtifactConfig("docker", "a")],
+            Runtime = new RepoRuntimeConfig(
+                Push: new RepoPushConfig(NoPushInPullRequest: true)),
+        };
+        var (executor, _) = CreateExecutor(provider, config);
+
+        var result = await ExecuteAsync(
+            executor,
+            "push",
+            new Dictionary<string, string?> { ["confirm"] = "true" },
+            Path.GetTempPath());
+
+        Assert.True(result.Success);
+        Assert.Empty(provider.PushedArtifacts);
+        Assert.Contains("pull request context", result.PushDecisions[0].Reason, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
     [InlineData(null, false, 3, true)]
     [InlineData(null, true, 0, false)]
     [InlineData("a", false, 0, false)]
@@ -451,7 +540,7 @@ public sealed class PushGateTests
     /// <summary>Clears CI environment variables for the duration of a test, then restores them.</summary>
     private sealed class CiEnvironmentScope : IDisposable
     {
-        private static readonly string[] CiVars = ["GITHUB_ACTIONS", "TF_BUILD", "GITLAB_CI", "BITBUCKET_BUILD_NUMBER", "CI"];
+        private static readonly string[] CiVars = ["GITHUB_ACTIONS", "TF_BUILD", "GITLAB_CI", "BITBUCKET_BUILD_NUMBER", "CI", "REXO_AUTOMATION_CONTEXT"];
         private readonly Dictionary<string, string?> _saved = new(StringComparer.Ordinal);
 
         public CiEnvironmentScope()

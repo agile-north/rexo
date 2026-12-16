@@ -57,17 +57,21 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
     private static bool IsRuntimeBackedIndividualProvider(string provider) =>
         provider.Equals("github-actions", StringComparison.OrdinalIgnoreCase) ||
         provider.Equals("azure-devops", StringComparison.OrdinalIgnoreCase) ||
-        provider.Equals("gitlab-ci", StringComparison.OrdinalIgnoreCase);
+        provider.Equals("gitlab-ci", StringComparison.OrdinalIgnoreCase) ||
+        provider.Equals("awx", StringComparison.OrdinalIgnoreCase) ||
+        provider.Equals("ansible", StringComparison.OrdinalIgnoreCase);
 
     private string SelectAutomaticProvider(bool collection)
     {
-        var preferred = _ciInfo.IsCi ? _ciInfo.Provider?.ToLowerInvariant() switch
+        var preferred = _ciInfo.Provider?.ToLowerInvariant() switch
         {
             "github-actions" => "github-actions",
             "azure-devops" => "azure-devops",
             "gitlab-ci" => "gitlab-ci",
+            "awx" => "awx",
+            "ansible" => "ansible",
             _ => "env",
-        } : "env";
+        };
 
         if (preferred != "env" &&
             _providers.TryResolve(preferred, out var provider) &&
@@ -103,7 +107,9 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
     internal bool MayBeProvidedByCollection(string logicalName) =>
         _config.Secrets?.Collections?.Values.Any(collection => CollectionMaySupply(collection, logicalName)) == true;
 
-    internal string DetectedSecretRuntime => _ciInfo.IsCi ? _ciInfo.Provider ?? "unknown" : "local";
+    internal string DetectedSecretRuntime => string.IsNullOrWhiteSpace(_ciInfo.Provider)
+        ? _ciInfo.IsCi ? "unknown" : "local"
+        : _ciInfo.Provider;
 
     internal string? DescribeAutomaticItemProvider(RepoSecretConfig item) =>
         BuildCandidates(item).Any(candidate =>
@@ -1298,7 +1304,9 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         runtime.Equals("github-actions", StringComparison.OrdinalIgnoreCase) ||
         runtime.Equals("azure-devops", StringComparison.OrdinalIgnoreCase) ||
         runtime.Equals("gitlab-ci", StringComparison.OrdinalIgnoreCase) ||
-        runtime.Equals("bitbucket-pipelines", StringComparison.OrdinalIgnoreCase);
+        runtime.Equals("bitbucket-pipelines", StringComparison.OrdinalIgnoreCase) ||
+        runtime.Equals("awx", StringComparison.OrdinalIgnoreCase) ||
+        runtime.Equals("ansible", StringComparison.OrdinalIgnoreCase);
 
     private static RexoError CollectionConfigurationError(string name, string message) =>
         new(ErrorCodes.ConfigSchemaInvalid, $"Invalid secret collection configuration '{name}': {message}")
@@ -1511,6 +1519,8 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         || providerType.Equals("github-actions", StringComparison.OrdinalIgnoreCase)
         || providerType.Equals("azure-devops", StringComparison.OrdinalIgnoreCase)
         || providerType.Equals("gitlab-ci", StringComparison.OrdinalIgnoreCase)
+        || providerType.Equals("awx", StringComparison.OrdinalIgnoreCase)
+        || providerType.Equals("ansible", StringComparison.OrdinalIgnoreCase)
         || providerType.Equals("gitlab", StringComparison.OrdinalIgnoreCase);
 
     private static StringComparer GetCollectionSourceComparer(string providerType) =>

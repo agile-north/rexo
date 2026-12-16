@@ -53,7 +53,7 @@ Inspection is not command execution. It can still load config and policy sources
 | `rx restore` | Verify locked policy sources without refreshing |
 | `rx --environment <name> promote <manifest>` | Promote one verified local file artifact; not remote deployment |
 
-See [configuration reference](configuration/README.md), [secrets](configuration/secrets.md), [secret collections](configuration/secret-collections.md) and [environments](configuration/environments.md) for details. `rx config resolved` without provenance is not a guarantee that all sensitive configuration values are redacted; handle results as potentially sensitive.
+See [configuration reference](configuration/README.md), [secrets](configuration/secrets.md), [secret collections](configuration/secret-collections.md), [environments](configuration/environments.md), and the [AWX and Ansible integration guide](integrations/ansible.md) for details. `rx config resolved` without provenance is not a guarantee that all sensitive configuration values are redacted; handle results as potentially sensitive.
 
 For opt-in `provider: auto`, `rx config explain` retains the authored directive.
 Secret doctor and preflight report the detected runtime and preferred provider for
@@ -114,6 +114,7 @@ Configured options support `--name value` and `--name=value`; declared boolean o
 | Command missing or unexpected | `rx list --include-hidden`, `rx explain <command>`, `rx config sources` |
 | Invalid or unexpected config | `rx check`, `rx config explain <path>`, schema validation |
 | Wrong environment | `rx environment resolve --json` |
+| AWX/Ansible identity or metadata missing | `rx doctor`; verify the process marker and [metadata bridge](integrations/ansible.md#explicit-execution-context) on the actual execution host |
 | Remote policy hash mismatch | Review the changed source; use `rx update` deliberately, then `rx restore` |
 | Version differs from expectation | `rx config explain versioning.provider`, [versioning](configuration/versioning.md) |
 | Tool or credential unavailable | `rx doctor`, `rx check`, provider-specific docs; use secret preflight only when appropriate |

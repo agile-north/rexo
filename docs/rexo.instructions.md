@@ -22,6 +22,7 @@ single config file and run identically locally and in CI.
 - **Secret collections**: https://github.com/agile-north/rexo/blob/main/docs/configuration/secret-collections.md
 - **Runtime environment controls**: https://github.com/agile-north/rexo/blob/main/docs/configuration/runtime.md#runtimeenvironment
 - **Individual secrets and automatic routing**: https://github.com/agile-north/rexo/blob/release/next/docs/configuration/secrets.md
+- **AWX and Ansible integration**: https://github.com/agile-north/rexo/blob/main/docs/integrations/ansible.md
 - **Rexo schema** (all valid config fields with types): https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
 - **Policy schema** (all valid policy fields with types): https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/policy.schema.json
 - **Architecture overview**: https://github.com/agile-north/rexo/blob/release/next/docs/ARCHITECTURE.md
@@ -257,12 +258,13 @@ commands:
       - run: ./deploy.sh
 ```
 
-This fragment maps source `APP_API_KEY` to logical/runtime `API_KEY`. The automatic
-route prefers `github-actions`, `azure-devops` or `gitlab-ci` in those detected
-runtimes, otherwise `env`. CI jobs must explicitly supply the selected environment
-variables. Runtime detection is not authorization and does not select deployment
-environments. Individual automatic routes use route `env`, route `selector`,
-item `env`, item `selector`, then logical name, in that order.
+This fragment maps source `APP_API_KEY` to logical/runtime `API_KEY`. Automatic
+routing prefers the matching provider for GitHub Actions, Azure DevOps and GitLab
+CI; `awx` for AWX; and `ansible` for standalone Ansible. Local, Bitbucket and
+unknown CI use `env`. CI and automation jobs must explicitly supply the selected
+environment variables. Runtime detection is not authorization and does not select
+deployment environments. Individual automatic routes use route `env`, route
+`selector`, item `env`, item `selector`, then logical name, in that order.
 
 An `optional` list may name included source members allowed to be absent; `include`
 alone remains all-required. Optional values are imported when present but are not
@@ -379,3 +381,25 @@ resolved provider/source. Do not print secret values or assume filters isolate
 the ambient environment. See the canonical [secrets](https://github.com/agile-north/rexo/blob/release/next/docs/configuration/secrets.md)
 and [collection](https://github.com/agile-north/rexo/blob/release/next/docs/configuration/secret-collections.md)
 references for full configuration and capability details.
+
+### AWX and Ansible
+
+- Establish context explicitly in the process environment: `REXO_AUTOMATION_CONTEXT=awx` or
+  `REXO_AUTOMATION_CONTEXT=ansible`. AWX is CI; standalone Ansible is non-CI. Existing named CI
+  providers take precedence, and generic CI remains CI when an Ansible marker is present.
+- Runtime selectors include `awx` and `ansible`; `ci` includes AWX and `local` includes standalone
+  Ansible. Provider identity is independent: `provider: awx` or `provider: ansible` reads
+  explicitly supplied environment values and does not require the matching context marker.
+- The AWX/Ansible individual providers read process variables; their collections also use repository
+  environment files and existing environment-backed `op://` handling. Individual environment fallback
+  is governed by `fallbackToEnvironment`. Collections require a prefix or explicit include list.
+  Never import the entire ambient environment.
+- Keep Git branch metadata, `REXO_SOURCE_BRANCH`, and `REXO_ENVIRONMENT` independent. AWX project
+  or inventory metadata does not select a source branch or deployment environment.
+- The context marker is not authorization, and repository environment files cannot activate the
+  parent invocation's context. Use the existing `--json-file` result and run-manifest sidecar. AWX workflow artifacts require
+  playbook-owned `set_stats`; generic stdout emission is not workflow artifact propagation.
+- Automatic routing selects only the registered environment-backed aliases based on the detected
+  context; it does not enumerate AWX credentials or decrypt Ansible Vault data. There is no AWX API
+  or Ansible playbook execution management. Follow the [canonical integration guide](https://github.com/agile-north/rexo/blob/main/docs/integrations/ansible.md)
+  rather than inventing configuration fields.

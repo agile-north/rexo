@@ -32,6 +32,11 @@ Rexo is a configuration-driven repository command runtime. Start with the workfl
 - [Verified artifact handoffs](guides/verified-handoffs.md) — prepare and verify exact outputs; publish only when supported
 - [GitHub releases](embedded/github-release.md) and [test/coverage reporting](embedded/github-reports.md)
 
+## Integrations
+
+- [AWX and Ansible](integrations/ansible.md) — explicit execution context, environment-backed secrets, and structured workflow results
+  - [Maintainer verification](integrations/ansible-verification.md) — synthetic fixture and live Ansible/AWX tests
+
 ## Troubleshooting
 
 Use [CLI diagnostics](cli.md#troubleshooting) to distinguish configuration, environment, policy, provider and publication problems.

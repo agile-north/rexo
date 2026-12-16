@@ -159,6 +159,8 @@ Automatic routing uses Rexo's existing detected execution context:
 | GitHub Actions | `github-actions` |
 | Azure DevOps | `azure-devops` |
 | GitLab CI | `gitlab-ci` |
+| AWX | `awx` |
+| Standalone Ansible | `ansible` |
 | Local, Bitbucket Pipelines, other or unknown CI | `env` |
 
 If the preferred provider is unavailable, or lacks the requested capability, Rexo
@@ -243,16 +245,18 @@ If none is configured, the existing environment fallback applies.
 If a provider chain is configured, Rexo evaluates candidates in order and skips candidates whose `runtime` does not match the current process:
 
 - Omitted or `any` matches any execution context.
-- `local` matches non-CI execution.
-- `ci` matches any detected CI.
-- `unknown`, `github-actions`, `azure-devops`, `gitlab-ci` or `bitbucket-pipelines` matches that detected provider only.
+- `local` matches non-CI execution, including standalone Ansible.
+- `ci` matches any detected CI, including AWX.
+- `unknown`, `github-actions`, `azure-devops`, `gitlab-ci`, `bitbucket-pipelines`,
+  `awx` or `ansible` matches that detected context; `awx` and `ansible` require
+  their explicitly established contexts.
 
 Runtime filters are applied before automatic routing; an inapplicable route is not
 attempted. A runtime selector does not imply that a corresponding secret provider exists.
 
-Routes can also override `selector` and `env`, so the same secret item name can keep one logical identity while pointing at different backing names in different runtimes or providers.
+Routes can also override `selector` and `env`, so the same secret item name can keep one logical identity while pointing at different backing names in different runtimes or providers. Exact and broad runtime routes may both apply; declared provider-chain order remains authoritative.
 
-The built-in `github-actions`, `azure-devops`, and `gitlab-ci` secret providers are env-backed aliases: they resolve from the current job environment, which lets you keep CI-specific selection explicit without introducing provider API calls into the runtime.
+The built-in `github-actions`, `azure-devops`, `gitlab-ci`, `awx`, and `ansible` individual secret providers read the current process environment; they do not call provider APIs. The ordinary `env` resolver (including an enabled individual environment fallback) also supports repository environment files and implicit `op://` references. Environment-backed [collections](secret-collections.md#provider-capabilities) share the collection resolver, including file-backed sources. AWX and standalone Ansible runtime detection requires the explicit `REXO_AUTOMATION_CONTEXT` marker; explicitly using either provider does not. See the [integration guide](../integrations/ansible.md).
 
 For advanced GitLab scenarios, use provider type `gitlab` with mode-specific settings.
 

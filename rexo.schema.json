@@ -356,7 +356,7 @@
       "properties": {
         "provider": {
           "type": "string",
-          "description": "Default provider type, or opt-in auto for runtime-backed selection; defaults to env."
+          "description": "Default provider type, or opt-in auto routing directive; defaults to env. awx and ansible are environment-backed aliases."
         },
         "providerChain": {
           "type": "array",
@@ -390,7 +390,7 @@
         "type": {
           "type": "string",
           "not": { "pattern": "^[aA][uU][tT][oO]$" },
-          "description": "Concrete provider implementation key. Use provider: auto on an item, collection, or route instead of type: auto."
+          "description": "Concrete provider implementation key. Use provider: auto on an item, collection, or route instead of type: auto. awx and ansible are environment-backed aliases."
         },
         "auth": {
           "type": "object",
@@ -412,7 +412,7 @@
     "secretProviderRouteConfig": {
       "type": "object",
       "additionalProperties": false,
-      "markdownDescription": "One candidate in a secret provider chain. `runtime` can be `local`, `ci`, or a CI provider name; `selector` and `env` can be overridden per route.",
+      "markdownDescription": "One candidate in a secret provider chain. `runtime` selects an execution context and is independent of the provider; `selector` and `env` can be overridden per route.",
       "properties": {
         "providerRef": {
           "type": "string",
@@ -420,7 +420,7 @@
         },
         "provider": {
           "type": "string",
-          "description": "Inline provider type, or auto for runtime-backed selection."
+          "description": "Inline provider type, or auto for runtime-backed selection. awx and ansible read explicitly supplied environment values."
         },
         "selector": {
           "type": "string",
@@ -432,15 +432,15 @@
         },
         "runtime": {
           "type": "string",
-          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines"],
-          "description": "Runtime filter for the candidate."
+          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines", "awx", "ansible"],
+          "description": "Runtime identity filter for this route. For example, awx or ansible selects an explicitly established execution context; this does not choose the secret provider."
         }
       }
     },
     "secretCollectionRouteConfig": {
       "type": "object",
       "additionalProperties": false,
-      "markdownDescription": "One runtime-aware provider candidate for a secret collection.",
+      "markdownDescription": "One runtime-aware provider candidate for a secret collection. Runtime identity and provider identity are independent.",
       "anyOf": [
         { "required": ["provider"] },
         { "required": ["providerRef"] }
@@ -448,12 +448,12 @@
       "not": { "required": ["provider", "providerRef"] },
       "properties": {
         "providerRef": { "type": "string", "description": "Reference to a named provider declared under secrets.providers." },
-        "provider": { "type": "string", "description": "Inline provider type or auto; automatic collections require a prefix or non-empty include." },
+        "provider": { "type": "string", "description": "Inline provider type or auto; automatic collections require a prefix or non-empty include. awx and ansible read explicitly supplied environment values." },
         "selector": { "type": "string", "description": "Selector override for this route." },
         "runtime": {
           "type": "string",
-          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines"],
-          "description": "Runtime filter for the candidate."
+          "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines", "awx", "ansible"],
+          "description": "Runtime identity filter for this route. For example, awx or ansible selects an explicitly established execution context; this does not choose the secret provider."
         },
         "prefix": { "type": "string", "minLength": 1, "description": "Route-specific collection source name prefix." },
         "stripPrefix": { "type": "boolean", "description": "Route-specific prefix removal." },
@@ -489,7 +489,7 @@
         },
         "provider": {
           "type": "string",
-          "description": "Inline provider type, or auto for runtime-backed selection."
+          "description": "Inline provider type, or auto for runtime-backed selection. awx and ansible read explicitly supplied environment values."
         },
         "providerChain": {
           "type": "array",

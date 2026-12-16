@@ -30,6 +30,10 @@ internal sealed class CiEnvironmentVariableScope : IDisposable
             "GITHUB_REPOSITORY",
             "GITHUB_ACTOR",
             "GITHUB_TOKEN",
+            "GITHUB_EVENT_NAME",
+            "GITHUB_REF",
+            "GITHUB_REF_NAME",
+            "GITHUB_REF_TYPE",
             "GITLAB_CI",
             "CI_REGISTRY",
             "CI_PROJECT_PATH",
@@ -37,5 +41,14 @@ internal sealed class CiEnvironmentVariableScope : IDisposable
             "CI_REGISTRY_PASSWORD",
             "CI_JOB_TOKEN",
             "TF_BUILD",
-            "BITBUCKET_BUILD_NUMBER");
+            "BUILD_SOURCEBRANCH",
+            "BUILD_REASON",
+            "BITBUCKET_BUILD_NUMBER",
+            "REXO_AUTOMATION_CONTEXT",
+            "REXO_AUTOMATION_JOB_ID",
+            "REXO_AUTOMATION_RUN_NUMBER",
+            "REXO_AUTOMATION_JOB_NAME",
+            "REXO_AUTOMATION_WORKFLOW_NAME",
+            "REXO_AUTOMATION_ACTOR",
+            "REXO_AUTOMATION_JOB_URL");
 }

@@ -15,6 +15,8 @@ public sealed class AutomaticSecretRoutingTests
     [InlineData(true, "github-actions", "github-actions")]
     [InlineData(true, "azure-devops", "azure-devops")]
     [InlineData(true, "gitlab-ci", "gitlab-ci")]
+    [InlineData(true, "awx", "awx")]
+    [InlineData(false, "ansible", "ansible")]
     [InlineData(true, "bitbucket-pipelines", "env")]
     [InlineData(true, "unknown", "env")]
     [InlineData(true, "custom", "env")]
@@ -70,10 +72,12 @@ public sealed class AutomaticSecretRoutingTests
     }
 
     [Theory]
-    [InlineData("github-actions")]
-    [InlineData("azure-devops")]
-    [InlineData("gitlab-ci")]
-    public async Task AutomaticIndividualUsesRuntimeProcessLookupBeforeFile(string runtime)
+    [InlineData(true, "github-actions")]
+    [InlineData(true, "azure-devops")]
+    [InlineData(true, "gitlab-ci")]
+    [InlineData(true, "awx")]
+    [InlineData(false, "ansible")]
+    public async Task AutomaticIndividualUsesRuntimeProcessLookupBeforeFile(bool isCi, string runtime)
     {
         const string variable = "REXO_AUTO_INDIVIDUAL_TEST";
         var original = Environment.GetEnvironmentVariable(variable);
@@ -84,7 +88,7 @@ public sealed class AutomaticSecretRoutingTests
             {
                 Items = new Dictionary<string, RepoSecretConfig> { ["key"] = new() { Provider = "auto", Env = variable } },
             });
-            using var resolver = CreateResolver(config, true, runtime,
+            using var resolver = CreateResolver(config, isCi, runtime,
                 new Dictionary<string, string> { [variable] = "file-value" });
 
             var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
@@ -92,6 +96,7 @@ public sealed class AutomaticSecretRoutingTests
             Assert.True(result.Success);
             Assert.Equal("process-value", result.ResolvedValues["key"]);
             Assert.Equal(runtime, result.Metadata["key"].Provider);
+            Assert.Equal(runtime, resolver.DetectedSecretRuntime);
         }
         finally
         {
@@ -99,8 +104,93 @@ public sealed class AutomaticSecretRoutingTests
         }
     }
 
-    [Fact]
-    public async Task UnavailableRuntimeProviderFallsBackToEnvironmentForBothOperations()
+    [Theory]
+    [InlineData(true, "awx", "ci", "awx", "REXO_AUTO_BROAD_AWX", "REXO_AUTO_EXACT_AWX")]
+    [InlineData(false, "ansible", "local", "ansible", "REXO_AUTO_BROAD_ANSIBLE", "REXO_AUTO_EXACT_ANSIBLE")]
+    public async Task EarlierBroadAutomaticRoutePrecedesLaterExactRuntimeRoute(
+        bool isCi,
+        string runtime,
+        string broadRuntime,
+        string exactRuntime,
+        string broadName,
+        string exactName)
+    {
+        var config = Config(new RepoSecretsConfig
+        {
+            Items = new Dictionary<string, RepoSecretConfig>
+            {
+                ["key"] = new()
+                {
+                    ProviderChain =
+                    [
+                        new() { Provider = "auto", Runtime = broadRuntime, Env = broadName },
+                        new() { Provider = "auto", Runtime = exactRuntime, Env = exactName },
+                    ],
+                    FallbackToEnvironment = false,
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, isCi, runtime, new Dictionary<string, string>
+        {
+            [broadName] = "earlier-broad-value",
+            [exactName] = "later-exact-value",
+        });
+
+        var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal("earlier-broad-value", result.ResolvedValues["key"]);
+        Assert.Equal(runtime, resolver.DescribeAutomaticItemProvider(config.Secrets!.Items!["key"]));
+        Assert.Equal(runtime, resolver.DetectedSecretRuntime);
+    }
+
+    [Theory]
+    [InlineData(true, "awx", "ci", "awx", "REXO_BROAD_AWX_COLLECTION", "REXO_EXACT_AWX_COLLECTION")]
+    [InlineData(false, "ansible", "local", "ansible", "REXO_BROAD_ANSIBLE_COLLECTION", "REXO_EXACT_ANSIBLE_COLLECTION")]
+    public async Task EarlierBroadAutomaticCollectionRoutePrecedesLaterExactRoute(
+        bool isCi,
+        string runtime,
+        string broadRuntime,
+        string exactRuntime,
+        string broadName,
+        string exactName)
+    {
+        var config = Config(new RepoSecretsConfig
+        {
+            Collections = new Dictionary<string, RepoSecretCollectionConfig>
+            {
+                ["application"] = new()
+                {
+                    ProviderChain =
+                    [
+                        new() { Provider = "auto", Runtime = broadRuntime, Include = [broadName] },
+                        new() { Provider = "auto", Runtime = exactRuntime, Include = [exactName] },
+                    ],
+                    ExposeInTemplates = true,
+                },
+            },
+        });
+        using var resolver = CreateResolver(config, isCi, runtime, new Dictionary<string, string>
+        {
+            [broadName] = "earlier-broad-value",
+            [exactName] = "later-exact-value",
+        });
+
+        var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal("earlier-broad-value", result.ResolvedValues[broadName]);
+        Assert.Equal(
+            runtime,
+            resolver.DescribeAutomaticCollectionProvider(config.Secrets!.Collections!["application"]));
+        Assert.Equal(runtime, resolver.CollectionResolutions["application"].Provider);
+    }
+
+    [Theory]
+    [InlineData(true, "github-actions")]
+    [InlineData(true, "awx")]
+    [InlineData(false, "ansible")]
+    public async Task UnavailableRuntimeProviderFallsBackToEnvironmentForBothOperations(bool isCi, string runtime)
     {
         var registry = new SecretProviderRegistry();
         registry.Register(new EnvironmentSecretCollectionProvider());
@@ -113,7 +203,7 @@ public sealed class AutomaticSecretRoutingTests
                 ["application"] = new() { Include = ["REXO_AUTO_MISSING_COLLECTION"] },
             },
         });
-        using var resolver = CreateResolver(config, true, "github-actions", new Dictionary<string, string>
+        using var resolver = CreateResolver(config, isCi, runtime, new Dictionary<string, string>
         {
             ["REXO_AUTO_MISSING_PROVIDER"] = "one",
             ["REXO_AUTO_MISSING_COLLECTION"] = "two",

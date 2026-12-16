@@ -49,9 +49,10 @@ The source name `REXO_DEMO_SOURCE_APP_API_KEY` becomes `APP_API_KEY` after prefi
 
 To try automatic routing, change `provider: env` to `provider: auto` and repeat the
 same commands with the synthetic source variable set. Locally the selected provider
-is `env`. In GitHub Actions, Azure DevOps or GitLab CI, the preferred provider is
-the matching environment-backed CI provider. The same logical member and script
-are used in either case; the CI job must supply the source variable.
+is `env`. In GitHub Actions, Azure DevOps and GitLab CI the matching environment-backed
+provider is preferred; AWX selects `awx`, and standalone Ansible selects `ansible`.
+The same logical member and script are used in each case; the job must supply the
+source variable.
 
 For existing 1Password users, the same command and script can consume a Developer
 Environment containing `APP_API_KEY` instead. Change the provider to `1password`,
@@ -81,7 +82,7 @@ Collections can be declared under repository or policy `secrets.collections`, or
 
 Specify at most one of `provider`, `providerRef` and `providerChain`. If none is specified, Rexo uses the applicable `secrets.defaults.providerChain`, then `secrets.defaults.provider`, then `env`. The collection does not inherit individual-secret selectors from the default chain. Individual-secret `cache`, `mapToEnvs`, `env` and `fallbackToEnvironment` are not collection properties. Collection results are execution-scoped snapshots, not individual cache entries.
 
-Each `providerChain` route requires exactly one of `provider` and `providerRef`. Routes support `selector`, `runtime`, `prefix`, `stripPrefix`, `include`, `optional`, `exclude` and `settings` overrides. Runtime values are `any` (default), `local`, `ci`, `unknown`, `github-actions`, `azure-devops`, `gitlab-ci` and `bitbucket-pipelines`. Runtime selectors do not imply the existence of a matching secret provider. For explicit providers, settings merge from named provider to collection to route; automatic routes have separate [settings rules](#automatic-routing). Route filters replace their collection counterparts, including explicit `stripPrefix: false` or `optional: []`.
+Each `providerChain` route requires exactly one of `provider` and `providerRef`. Routes support `selector`, `runtime`, `prefix`, `stripPrefix`, `include`, `optional`, `exclude` and `settings` overrides. Runtime values are `any` (default), `local`, `ci`, `unknown`, `github-actions`, `azure-devops`, `gitlab-ci`, `bitbucket-pipelines`, `awx` and `ansible`. `ci` includes AWX, while `local` includes standalone Ansible. Exact `awx` and `ansible` selectors match only their explicitly selected contexts. Runtime identity does not imply the existence of a matching secret provider; provider identity and runtime selector are independent. Exact and broad routes may both apply, with declared provider-chain order authoritative. Settings merge from named provider to collection to route; automatic routes have separate [settings rules](#automatic-routing). Route filters replace their collection counterparts, including explicit `stripPrefix: false` or `optional: []`.
 
 ## Provider capabilities
 
@@ -95,16 +96,24 @@ Each `providerChain` route requires exactly one of `provider` and `providerRef`.
 | `azure-devops` | Yes | Yes | Variables explicitly provided to the process or environment files; filter required. |
 | `gitlab-ci` | Yes | Yes | Variables explicitly provided to the process or environment files; filter required. |
 | `gitlab` (env mode) | Yes | Yes | Same environment-backed behavior; filter required. |
+| `awx` | Yes | Yes | Individual: process variables. Collections: process and repository environment files; filter required. |
+| `ansible` | Yes | Yes | Individual: process variables. Collections: process and repository environment files; filter required. |
 | `gitlab` (variables API) | Yes | No | Use individual secrets or an explicit supported collection provider. |
 | `gitlab` (vault mode) | Yes | No | Use individual secrets or an explicit supported collection provider. |
 
-CI aliases do not enumerate a CI service's remote secret store. The workflow must explicitly expose the needed variables to the Rexo process. A provider that supports single-secret resolution does not necessarily support collection resolution.
+CI and automation aliases do not enumerate a remote credential store. The workflow must explicitly expose the needed variables to the Rexo process. A provider that supports single-secret resolution does not necessarily support collection resolution. See the [AWX and Ansible integration guide](../integrations/ansible.md) for context activation and credential injection.
 
 ### Automatic routing
 
 Use the following fragment to inherit automatic selection for both items and collections:
 
 ```yaml
+runtime:
+  environment:
+    loadFiles: false
+    inherit: false
+    allow: [APP_REGION]
+
 secrets:
   defaults:
     provider: auto
@@ -112,8 +121,14 @@ secrets:
     application:
       prefix: APP_
       stripPrefix: true
+      include: [APP_API_KEY, APP_REGION]
+      optional: [APP_REGION]
       mapToEnv: true
 ```
+
+`APP_API_KEY` is required while `APP_REGION` may be absent. The allowlist only
+exposes the named ambient variable to restricted child processes; mapped collection
+members are handled independently by Rexo's secret resolver.
 
 `auto` is opt-in; the unchanged default is `env`. It is a routing directive rather than
 a provider definition, and must not be used as `secrets.providers.<name>.type`. It can
@@ -126,6 +141,8 @@ not a sufficient import boundary.
 | GitHub Actions | `github-actions` |
 | Azure DevOps | `azure-devops` |
 | GitLab CI | `gitlab-ci` |
+| AWX | `awx` |
+| Standalone Ansible | `ansible` |
 | Local, Bitbucket Pipelines, other or unknown CI | `env` |
 
 If the preferred provider is unavailable or lacks collection capability, `auto` selects

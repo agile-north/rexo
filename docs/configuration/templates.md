@@ -58,6 +58,8 @@ Available in any `run` step string:
 
 `repo.branch`, `repo.commitSha`, `repo.shortSha`, and `repo.remoteUrl` remain available for compatibility. Prefer `git.*` for new templates.
 
+The existing `ci.*` namespace also represents explicitly selected [AWX and standalone Ansible contexts](../integrations/ansible.md#optional-metadata-contract). AWX has `ci.isCi: true`; standalone Ansible has `ci.isCi: false` when no existing CI context takes precedence. `ci.provider` can therefore be populated even when `ci.isCi` is false. Optional job metadata may be absent; Git fields still describe the actual repository.
+
 Dry-run is exposed through the options bag as `{{options.dry-run}}`, so commands and
 steps can branch on it directly in `run` strings and `when` expressions.
 

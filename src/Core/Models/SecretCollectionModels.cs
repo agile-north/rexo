@@ -27,7 +27,8 @@ public sealed record SecretCollectionRequest(
     [property: JsonIgnore] IReadOnlyDictionary<string, string>? FileEnvironment = null,
     string? Prefix = null,
     IReadOnlyList<string>? Include = null,
-    IReadOnlyList<string>? Exclude = null)
+    IReadOnlyList<string>? Exclude = null,
+    IReadOnlyList<string>? Optional = null)
 {
     public override string ToString() => $"Secret collection request: provider={Provider}";
 }

@@ -454,7 +454,15 @@ public sealed record RepoSecurityOutputPathsConfig
 public sealed record RepoRuntimeConfig(
     bool? DryRun = null,
     RepoPushConfig? Push = null,
-    RepoRuntimeCommandsConfig? Commands = null);
+    RepoRuntimeCommandsConfig? Commands = null)
+{
+    public RepoRuntimeEnvironmentConfig? Environment { get; init; }
+}
+
+public sealed record RepoRuntimeEnvironmentConfig(
+    bool? LoadFiles = null,
+    bool? Inherit = null,
+    IReadOnlyList<string>? Allow = null);
 
 public sealed record RepoSecretsConfig
 {
@@ -480,6 +488,7 @@ public sealed record RepoSecretCollectionConfig
     public string? Prefix { get; init; }
     public bool? StripPrefix { get; init; }
     public IReadOnlyList<string>? Include { get; init; }
+    public IReadOnlyList<string>? Optional { get; init; }
     public IReadOnlyList<string>? Exclude { get; init; }
     public bool? Required { get; init; }
     public bool? MapToEnv { get; init; }
@@ -497,6 +506,7 @@ public sealed record RepoSecretCollectionRouteConfig
     public string? Prefix { get; init; }
     public bool? StripPrefix { get; init; }
     public IReadOnlyList<string>? Include { get; init; }
+    public IReadOnlyList<string>? Optional { get; init; }
     public IReadOnlyList<string>? Exclude { get; init; }
     public Dictionary<string, JsonElement>? Settings { get; init; }
 }

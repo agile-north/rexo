@@ -213,8 +213,10 @@ are not config fields and must not be embedded in templates. Rexo passes the res
 directly to Windows process creation, not as an argument or automatic environment mapping;
 it masks it in captured output and errors. Config snapshots and manifests retain references,
 not the resolved logon password. Do not expose login secrets through `mapToEnv`, `mapToEnvs`,
-or templates. An env-backed source still exists in the inherited host environment; use a
-non-env provider when that inheritance is inappropriate.
+or templates. By default, an env-backed source remains in the inherited host environment.
+Use [runtime environment controls](runtime.md#runtimeenvironment) to restrict ambient
+inheritance and automatic dotenv loading, or choose a non-env provider. Do not explicitly
+allow or map the logon credential to the run step.
 
 Command defaults stay attached to their originating steps through policy/config composition.
 An explicit step `user` differing from the command's user expression clears inherited
@@ -230,8 +232,9 @@ denied switches, invalid/empty values, and credential failures never retry under
 account.
 
 User switching does not start a login shell, load a user profile, change the working
-directory/home, or sanitize the inherited environment. Existing repository environment overlays,
-output capture, and cancellation semantics remain in effect.
+directory/home, or independently sanitize the inherited environment. Native run-step
+[runtime environment controls](runtime.md#runtimeenvironment) still apply, including
+when switching accounts. Output capture and cancellation semantics remain in effect.
 
 Host `user` is separate from [`container.user`](containerized-run.md#execution-user).
 Container execution ignores host credentials. Explicit `fallback: host` uses the host settings,
@@ -422,8 +425,8 @@ Container defaults and behavior:
 - `container.context` controls docker build context (defaults to repository root).
 - `container.build.target` sets docker build stage (`--target`).
 - `container.build.args` provides docker build args (`--build-arg key=value`).
-- Environment inside the container includes host process environment plus `.env`/`.rexo/.env` overlays, then `container.env` overrides.
-- If Docker is unavailable, Rexo logs a warning and falls back to native execution for that step.
+- Containers receive selected environment overlays, mapped secrets, Rexo-managed values and explicit `container.env` overrides; arbitrary host variables are not automatically forwarded. See [runtime environment controls](runtime.md#runtimeenvironment).
+- If Docker is unavailable, the step fails by default. Explicit `fallback: host` permits native execution where supported, using the native environment rules; configured explicit mounts prohibit fallback.
 - `container` is only supported for `run` steps in v1; `uses` and `command` steps keep their own execution model.
 
 See [Containerized Run Steps](containerized-run.md) for detailed semantics,

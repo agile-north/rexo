@@ -73,10 +73,12 @@ internal sealed class EnvironmentSecretCollectionProvider : ISecretProvider, ISe
             }
 
             processNames.TryAdd(name, name);
-            if (value is not null && !string.IsNullOrWhiteSpace(value))
+            if (string.IsNullOrWhiteSpace(value) && !IsOptional(name, request, sourceComparer))
             {
-                selected.TryAdd(name, (processNames[name], value));
+                continue;
             }
+
+            selected.TryAdd(name, (processNames[name], value ?? string.Empty));
         }
 
         if (request.FileEnvironment is { Count: > 0 })
@@ -85,13 +87,24 @@ internal sealed class EnvironmentSecretCollectionProvider : ISecretProvider, ISe
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (string.IsNullOrWhiteSpace(name) ||
-                    !IsSelected(name, request, sourceComparer, sourceComparison) ||
-                    string.IsNullOrWhiteSpace(value))
+                    !IsSelected(name, request, sourceComparer, sourceComparison))
                 {
                     continue;
                 }
 
-                if (!selected.ContainsKey(name))
+                var hasProcessValue = selected.TryGetValue(name, out var processValue);
+                var processValueIsUsable = hasProcessValue && !string.IsNullOrWhiteSpace(processValue.Value);
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    var effectiveName = processNames.TryGetValue(name, out var processName)
+                        ? processName
+                        : name;
+                    if (!processValueIsUsable)
+                    {
+                        selected[name] = (effectiveName, value);
+                    }
+                }
+                else if (IsOptional(name, request, sourceComparer) && !processValueIsUsable)
                 {
                     var effectiveName = processNames.TryGetValue(name, out var processName)
                         ? processName
@@ -132,6 +145,12 @@ internal sealed class EnvironmentSecretCollectionProvider : ISecretProvider, ISe
         return request.Include is not { Count: > 0 } ||
             request.Include.Contains(name, sourceComparer);
     }
+
+    private static bool IsOptional(
+        string name,
+        SecretCollectionRequest request,
+        StringComparer sourceComparer) =>
+        request.Optional?.Contains(name, sourceComparer) == true;
 
     private static string? GetEnvironmentValue(string? name)
     {

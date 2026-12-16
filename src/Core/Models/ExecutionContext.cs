@@ -31,6 +31,11 @@ public sealed record ExecutionContext(
     [JsonIgnore]
     public IReadOnlyDictionary<string, string> FileEnvironment { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
     [JsonIgnore]
+    public IReadOnlyDictionary<string, string>? NativeFileEnvironment { get; init; }
+    public bool LoadEnvironmentFiles { get; init; } = true;
+    public bool InheritRuntimeEnvironment { get; init; } = true;
+    public IReadOnlyList<string> AllowedRuntimeEnvironment { get; init; } = [];
+    [JsonIgnore]
     public IReadOnlyDictionary<string, string> ResolvedSecrets { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>All internally resolved secrets, including members hidden from templates.</summary>
@@ -64,11 +69,19 @@ public sealed record ExecutionContext(
     /// <summary>Maximum delegated command call depth allowed for this execution context.</summary>
     public int MaxCommandDepth { get; init; } = 5;
 
-    public static ExecutionContext Empty(string repositoryRoot) =>
-        new(repositoryRoot, null, null, new Dictionary<string, object?>())
+    public static ExecutionContext Empty(string repositoryRoot)
+    {
+        var layers = RepositoryEnvironmentFiles.LoadLayers(repositoryRoot, true);
+        return new(repositoryRoot, null, null, new Dictionary<string, object?>())
         {
-            FileEnvironment = RepositoryEnvironmentFiles.Load(repositoryRoot),
+            FileEnvironment = RepositoryEnvironmentFiles.MergeLayers(layers, StringComparer.Ordinal),
+            NativeFileEnvironment = RepositoryEnvironmentFiles.MergeLayers(
+                layers,
+                OperatingSystem.IsWindows()
+                    ? StringComparer.OrdinalIgnoreCase
+                    : StringComparer.Ordinal),
         };
+    }
 
     public ExecutionContext WithStep(StepResult result) =>
         string.IsNullOrEmpty(result.StepId)
@@ -83,7 +96,7 @@ public sealed record ExecutionContext(
 
     public string? GetEnvironmentValue(string name) =>
         System.Environment.GetEnvironmentVariable(name)
-        ?? (FileEnvironment.TryGetValue(name, out var value) ? value : null);
+        ?? (LoadEnvironmentFiles && FileEnvironment.TryGetValue(name, out var value) ? value : null);
 
     public override string ToString() =>
         $"Execution context: repository={RepositoryRoot}, branch={Branch}, ci={IsCi}";

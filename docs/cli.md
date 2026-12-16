@@ -108,6 +108,11 @@ Configured options support `--name value` and `--name=value`; declared boolean o
 | Version differs from expectation | `rx config explain versioning.provider`, [versioning](configuration/versioning.md) |
 | Tool or credential unavailable | `rx doctor`, `rx check`, provider-specific docs; use secret preflight only when appropriate |
 | Collection member missing or provider unavailable | `rx secrets doctor`, `rx secrets preflight`, [collection diagnostics](configuration/secret-collections.md#security-and-diagnostics) (active diagnostics may contact providers) |
+| Ambient variable missing from a run step | `rx config explain runtime.environment`; inspect `inherit`, `allow`, and native/container [environment rules](configuration/runtime.md#environment-sources-and-precedence) |
+| Repository dotenv values missing | Inspect `runtime.environment.loadFiles` and the repository file paths; see [runtime properties](configuration/runtime.md#properties-and-defaults) |
+| Secret resolves but the application cannot access it | Check `mapToEnv`/`mapToEnvs`, the logical name, and [secret exposure](configuration/secrets.md#secret-resolution-and-run-step-environments); provider bootstrap credentials are not automatically forwarded to restricted steps |
+| Optional collection member fails preflight | Check for a present but unusable value, invalid effective filters, provider failure or a command-required logical name; see [optional members](configuration/secret-collections.md#optional-collection-members) |
+| Windows container environment collision | Rename case-colliding variables or use the same value; see [container environment handling](configuration/containerized-run.md#environment-inheritance) |
 | Push skipped or blocked | `rx plan --push` when available, inspect push gates and [CI publication outputs](configuration/ci-output-emission.md) |
 | Verified output changed or missing | Recheck the original build evidence and [handoff constraints](guides/verified-handoffs.md); do not bypass verification |
 

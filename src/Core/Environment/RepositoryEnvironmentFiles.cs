@@ -6,11 +6,47 @@ namespace Rexo.Core.Environment;
 /// </summary>
 public static class RepositoryEnvironmentFiles
 {
-    public static IReadOnlyDictionary<string, string> Load(string repositoryRoot)
+    public static IReadOnlyDictionary<string, string> Load(string repositoryRoot) =>
+        Load(repositoryRoot, true);
+
+    public static IReadOnlyDictionary<string, string> Load(string repositoryRoot, bool enabled) =>
+        MergeLayers(LoadLayers(repositoryRoot, enabled), StringComparer.Ordinal);
+
+    public static IReadOnlyList<IReadOnlyDictionary<string, string>> LoadLayers(
+        string repositoryRoot,
+        bool enabled)
     {
-        var values = new Dictionary<string, string>(StringComparer.Ordinal);
-        MergeFile(Path.Join(repositoryRoot, ".env"), values);
-        MergeFile(Path.Join(repositoryRoot, ".rexo", ".env"), values);
+        if (!enabled)
+        {
+            return [];
+        }
+
+        var layers = new List<IReadOnlyDictionary<string, string>>(2);
+        var rootLayer = new Dictionary<string, string>(StringComparer.Ordinal);
+        MergeFile(Path.Join(repositoryRoot, ".env"), rootLayer);
+        layers.Add(rootLayer);
+        var nestedLayer = new Dictionary<string, string>(StringComparer.Ordinal);
+        MergeFile(Path.Join(repositoryRoot, ".rexo", ".env"), nestedLayer);
+        layers.Add(nestedLayer);
+
+        return layers;
+    }
+
+    public static IReadOnlyDictionary<string, string> MergeLayers(
+        IReadOnlyList<IReadOnlyDictionary<string, string>> layers,
+        StringComparer comparer)
+    {
+        ArgumentNullException.ThrowIfNull(layers);
+        ArgumentNullException.ThrowIfNull(comparer);
+        var values = new Dictionary<string, string>(comparer);
+        foreach (var layer in layers)
+        {
+            foreach (var (key, value) in layer)
+            {
+                values[key] = value;
+            }
+        }
+
         return values;
     }
 

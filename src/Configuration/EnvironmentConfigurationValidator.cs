@@ -12,6 +12,7 @@ public static partial class EnvironmentConfigurationValidator
     {
         ArgumentNullException.ThrowIfNull(config);
         ValidateSourceBranch(config.EnvironmentSelection?.SourceBranch);
+        ValidateRuntimeEnvironment(config.Runtime?.Environment);
 
         var environments = config.Environments;
         if (environments is null || environments.Count == 0)
@@ -44,6 +45,26 @@ public static partial class EnvironmentConfigurationValidator
         }
 
         ValidateDuplicateLiteralMappings(environments);
+    }
+
+    private static void ValidateRuntimeEnvironment(RepoRuntimeEnvironmentConfig? environment)
+    {
+        if (environment?.Allow is not { } allowed)
+        {
+            return;
+        }
+
+        if (environment.Inherit != false)
+        {
+            throw new FormatException("runtime.environment.allow requires runtime.environment.inherit: false.");
+        }
+
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        if (allowed.Any(name => !EnvironmentVariableNameRegex().IsMatch(name)) ||
+            allowed.Distinct(comparer).Count() != allowed.Count)
+        {
+            throw new FormatException("runtime.environment.allow must contain unique valid environment-variable names.");
+        }
     }
 
     private static void ValidateSourceBranch(RepoSourceBranchConfig? sourceBranch)

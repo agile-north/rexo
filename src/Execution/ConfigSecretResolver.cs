@@ -802,7 +802,8 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 FileEnvironment: _fileEnvironment,
                 Prefix: route.Prefix ?? collection.Prefix,
                 Include: effectiveInclude,
-                Exclude: effectiveExclude);
+                Exclude: effectiveExclude,
+                Optional: route.Optional ?? collection.Optional);
 
             SecretCollectionResolution candidate;
             try
@@ -887,6 +888,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 Prefix = collection.Prefix,
                 StripPrefix = collection.StripPrefix,
                 Include = collection.Include,
+                Optional = collection.Optional,
                 Exclude = collection.Exclude,
                 Settings = collection.Settings,
             });
@@ -994,6 +996,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
 
                 var prefix = route.Prefix ?? collection.Prefix;
                 var include = route.Include ?? collection.Include;
+                var optional = route.Optional ?? collection.Optional;
                 var exclude = route.Exclude ?? collection.Exclude;
                 var stripPrefix = route.StripPrefix ?? collection.StripPrefix ?? false;
                 var sourceComparer = GetCollectionSourceComparer(providerType);
@@ -1014,6 +1017,18 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 {
                     errors.Add(CollectionConfigurationError(name,
                         "include and exclude lists must be omitted or contain at least one member."));
+                }
+
+                if (optional is not null &&
+                    (include is not { Count: > 0 } ||
+                     optional.Any(member => string.IsNullOrWhiteSpace(member) ||
+                         !include.Contains(member, sourceComparer) ||
+                         (prefix is { Length: > 0 } && !member.StartsWith(prefix, sourceComparison)) ||
+                         exclude?.Contains(member, sourceComparer) == true) ||
+                     optional.Distinct(sourceComparer).Count() != optional.Count))
+                {
+                    errors.Add(CollectionConfigurationError(name,
+                        "optional members must be unique included source names selected by the prefix and exclude filters."));
                 }
 
                 if (include?.Any(entry => string.IsNullOrWhiteSpace(entry) || entry.Any(char.IsControl)) == true ||
@@ -1171,6 +1186,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         var prefix = route.Prefix ?? collection.Prefix;
         var stripPrefix = route.StripPrefix ?? collection.StripPrefix ?? false;
         var includes = route.Include ?? collection.Include;
+        var optional = route.Optional ?? collection.Optional;
         var excludes = route.Exclude ?? collection.Exclude;
         var required = collection.Required ?? _config.Secrets?.Defaults?.Required ?? true;
         var candidateMembers = candidate.Members;
@@ -1182,7 +1198,14 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 safeDiagnostic: true);
         }
 
-        if (candidateMembers.Count == 0)
+        var sourceComparer = GetCollectionSourceComparer(candidate.Provider);
+        var sourceComparison = GetCollectionSourceComparison(candidate.Provider);
+        var selectedIncludes = includes?.Where(name =>
+            (string.IsNullOrEmpty(prefix) || name.StartsWith(prefix, sourceComparison)) &&
+            excludes?.Contains(name, sourceComparer) != true).ToArray();
+        var allOptional = selectedIncludes is { Length: > 0 } && optional is not null &&
+            selectedIncludes.All(name => optional.Contains(name, sourceComparer));
+        if (candidateMembers.Count == 0 && !allOptional)
         {
             return new(false, candidate.Provider, candidate.Source,
                 error: $"Collection '{collectionName}' returned no members.",
@@ -1211,8 +1234,6 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 safeDiagnostic: true);
         }
 
-        var sourceComparer = GetCollectionSourceComparer(candidate.Provider);
-        var sourceComparison = GetCollectionSourceComparison(candidate.Provider);
         var logicalMembers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var logicalSourceNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var selectedMemberCount = 0;
@@ -1305,7 +1326,8 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         var expectedNames = includes is { Count: > 0 }
             ? includes.Where(name =>
                 (string.IsNullOrEmpty(prefix) || name.StartsWith(prefix, sourceComparison)) &&
-                excludes?.Contains(name, sourceComparer) != true)
+                excludes?.Contains(name, sourceComparer) != true &&
+                optional?.Contains(name, sourceComparer) != true)
             : Array.Empty<string>();
         var sourceNames = new HashSet<string>(candidateMembers.Keys, sourceComparer);
         var missing = expectedNames.Where(name => !sourceNames.Contains(name)).ToArray();
@@ -1328,7 +1350,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 safeDiagnostic: true);
         }
 
-        if (logicalMembers.Count == 0)
+        if (logicalMembers.Count == 0 && !allOptional)
         {
             return new(false, candidate.Provider, candidate.Source,
                 error: $"Collection '{collectionName}' resolved no usable members.",

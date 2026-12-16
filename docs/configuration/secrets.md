@@ -8,6 +8,29 @@ Choose `secrets.items` for individually configured named secrets, or [secret col
 - mapped runtime environment variables via `mapToEnv` (a variable name for an individual item, a boolean opt-in for a collection)
 - supported named-secret consumers, such as Windows host logon credentials via command/run-step `passwordSecret` and container secret mounts
 
+## Secret resolution and run-step environments
+
+Resolving a secret is distinct from exposing it to a command. A secret provider
+can use Rexo's ambient authentication environment even if native run steps do
+not inherit that environment. Containers do not automatically receive arbitrary
+host variables.
+
+- Use `mapToEnv` (or `mapToEnvs` for individual items) to expose resolved values
+  to run steps under the intended variable names.
+- Use `exposeInTemplates` only when a supported template needs the value. Template
+  access is separate from runtime environment mapping.
+- Use `requiredSecrets` to require a logical secret before the command starts;
+  it does not itself create an environment mapping.
+- Use [runtime environment controls](runtime.md#runtimeenvironment) to disable
+  automatic dotenv loading and/or general ambient inheritance. Provider bootstrap
+  credentials remain available to providers, not automatically to restricted steps.
+
+For an example combining restricted execution with mapped provider secrets,
+see [isolated run steps](secret-collections.md#isolated-run-steps-with-provider-backed-mappings).
+For collection-level and member-level requiredness, see
+[optional collection members](secret-collections.md#optional-collection-members).
+These controls do not constitute a sandbox.
+
 ## Windows Host Logon Passwords
 
 [`user`, optional `domain`, and `passwordSecret`](commands.md#host-execution-user-user)
@@ -49,9 +72,10 @@ Globally required secrets retain the existing preflight behavior.
 
 Keep login secrets out of template exposure and environment mappings. Rexo supplies the
 resolved password directly to Windows process creation, masks it in captured output/errors,
-and does not put it in command arguments or config/run-manifest output. Existing inherited
-environment variables are not sanitized: an env-backed password source remains in that
-environment. Choose a non-env provider if the child must not inherit the password source.
+and does not put it in command arguments or config/run-manifest output. By default an
+env-backed password source remains in the inherited environment. Use the
+[runtime environment controls](runtime.md#runtimeenvironment) or a non-env provider
+when the child must not inherit the password source.
 Secrets are handled in process memory; this is not a guarantee of encrypted memory storage.
 
 Container-only execution does not consume optional host logon credentials; explicit host

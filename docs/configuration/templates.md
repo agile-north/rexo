@@ -17,6 +17,13 @@ Environment variable source behavior:
   - `.rexo/.env` (higher file precedence)
   - `.env` (root)
 - This applies to template `{{env.<VAR>}}` lookups and provider environment-driven behavior.
+- `runtime.environment.loadFiles: false` disables the file fallback. Template lookups
+  still see Rexo's process environment even when run-step inheritance is disabled;
+  see [runtime environment controls](runtime.md#runtimeenvironment).
+- Run-step overlays use a different precedence order: enabled dotenv values can
+  override ambient values in the child process. Do not assume `{{env.VAR}}`
+  and the executing shell's `VAR` have the same value. Prefer mapped secrets
+  over interpolating credentials into command text.
 
 ---
 

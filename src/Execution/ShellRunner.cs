@@ -16,7 +16,7 @@ public static class ShellRunner
         CancellationToken cancellationToken = default) =>
         RunAsync(command, workingDirectory, null, null, null, environment, onStdout, cancellationToken);
 
-    public static async Task<ShellRunResult> RunAsync(
+    public static Task<ShellRunResult> RunAsync(
         string command,
         string workingDirectory,
         string? user,
@@ -24,9 +24,21 @@ public static class ShellRunner
         string? password,
         IReadOnlyDictionary<string, string?>? environment = null,
         Action<string>? onStdout = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        RunWithEnvironmentPolicyAsync(command, workingDirectory, user, domain, password, environment, onStdout, true, cancellationToken);
+
+    internal static async Task<ShellRunResult> RunWithEnvironmentPolicyAsync(
+        string command,
+        string workingDirectory,
+        string? user,
+        string? domain,
+        string? password,
+        IReadOnlyDictionary<string, string?>? environment,
+        Action<string>? onStdout,
+        bool inheritEnvironment,
+        CancellationToken cancellationToken)
     {
-        var psi = CreateShellStartInfo(command, workingDirectory, user, domain, password, environment);
+        var psi = CreateShellStartInfo(command, workingDirectory, user, domain, password, environment, inheritEnvironment);
         using var process = new Process { StartInfo = psi };
         var stdoutLines = new System.Text.StringBuilder();
         var stderrLines = new System.Text.StringBuilder();
@@ -52,7 +64,8 @@ public static class ShellRunner
         string? user,
         string? domain,
         string? password,
-        IReadOnlyDictionary<string, string?>? environment)
+        IReadOnlyDictionary<string, string?>? environment,
+        bool inheritEnvironment = true)
     {
         var isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         var psi = isWindows
@@ -90,6 +103,11 @@ public static class ShellRunner
         else if (domain is not null || password is not null)
         {
             throw new InvalidOperationException("Host credentials require a user.");
+        }
+
+        if (!inheritEnvironment)
+        {
+            psi.Environment.Clear();
         }
 
         if (environment is not null)

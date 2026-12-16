@@ -86,7 +86,7 @@ public sealed class DockerArtifactProvider : IArtifactProvider, IPreparedArtifac
     {
         try
         {
-            var dotEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot), context.MappedSecretEnvironment);
+            var dotEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot, context.LoadEnvironmentFiles), context.MappedSecretEnvironment);
             var settings = ResolveBuildSettings(artifact, dotEnv, context);
             if (GetSetting(artifact, "ociArchive") is not null)
             {
@@ -187,7 +187,7 @@ public sealed class DockerArtifactProvider : IArtifactProvider, IPreparedArtifac
         {
             return new ArtifactTagResult(artifact.Name, true, Array.Empty<string>());
         }
-        var dotEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot), context.MappedSecretEnvironment);
+        var dotEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot, context.LoadEnvironmentFiles), context.MappedSecretEnvironment);
         var settings = ResolveBuildSettings(artifact, dotEnv, context);
         var image = settings.Image;
         var tags = BuildTags(image, artifact, context);
@@ -214,7 +214,7 @@ public sealed class DockerArtifactProvider : IArtifactProvider, IPreparedArtifac
 
     public IReadOnlyList<string> GetPlannedTags(ArtifactConfig artifact, ExecutionContext context)
     {
-        var dotEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot), context.MappedSecretEnvironment);
+        var dotEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot, context.LoadEnvironmentFiles), context.MappedSecretEnvironment);
         var settings = ResolveBuildSettings(artifact, dotEnv, context);
         return BuildTags(settings.Image, artifact, context);
     }
@@ -235,7 +235,7 @@ public sealed class DockerArtifactProvider : IArtifactProvider, IPreparedArtifac
         try
         {
             ValidatePush(artifact, context);
-            var dotEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot), context.MappedSecretEnvironment);
+            var dotEnv = FeedAuthResolver.OverlayMappedEnvironment(RepositoryEnvironmentFiles.Load(context.RepositoryRoot, context.LoadEnvironmentFiles), context.MappedSecretEnvironment);
             var settings = ResolveBuildSettings(artifact, dotEnv, context);
             var image = settings.Image;
             var tags = BuildTags(image, artifact, context);

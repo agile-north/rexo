@@ -20,6 +20,7 @@ single config file and run identically locally and in CI.
 - **CLI reference and command resolution**: https://github.com/agile-north/rexo/blob/release/next/docs/cli.md
 - **Full configuration reference**: https://github.com/agile-north/rexo/blob/release/next/docs/configuration/README.md
 - **Secret collections**: https://github.com/agile-north/rexo/blob/main/docs/configuration/secret-collections.md
+- **Runtime environment controls**: https://github.com/agile-north/rexo/blob/main/docs/configuration/runtime.md#runtimeenvironment
 - **Rexo schema** (all valid config fields with types): https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
 - **Policy schema** (all valid policy fields with types): https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/policy.schema.json
 - **Architecture overview**: https://github.com/agile-north/rexo/blob/release/next/docs/ARCHITECTURE.md
@@ -256,20 +257,52 @@ when all effective included members are optional and terminates that provider
 chain; provider failures are never treated as empty success. A route's explicit
 `optional: []` clears collection-level optional members.
 
-Runtime environment controls are opt-in. `loadFiles: false` disables Rexo's
-automatic `.env` and `.rexo/.env` loading without disabling ambient inheritance;
-`inherit: false` disables ambient variables for native run steps and limits
-container ambient values to explicit `allow` names, without disabling dotenv
-overlays. Defaults and `.env` then `.rexo/.env` precedence remain unchanged when
-omitted. Mapped secrets, Rexo-managed values and explicit container overrides
-retain their normal precedence. Secret providers and other Rexo-managed tools
-keep their own environment access so bootstrap credentials are not removed from
-them by run-step isolation. These controls are not a sandbox: trusted commands
-can read accessible files, applications can load dotenv themselves, and image
-variables and mounted files remain accessible. See [runtime controls](configuration/runtime.md#runtimeenvironment)
-and [collection fallback](configuration/secret-collections.md#requiredness-fallback-and-precedence)
-for full merge and limitation details.
+For environment-backed collections, non-optional unusable values retain legacy
+missing-value handling; explicitly optional present blank values are invalid
+unless a usable dotenv fallback exists. Use source names in `optional`, not
+prefix-stripped logical names.
 
 For 1Password use `provider: 1password` and `selector: "<environment-id>"` with CLI 2.43.0 or later. Local authenticated retrieval and the response shape were live-verified. Service-account and Connect modes, non-concealed values, actual multiline/leading/trailing whitespace, and direct template rendering remain separately unverified.
 
 See the [canonical collection reference](https://github.com/agile-north/rexo/blob/main/docs/configuration/secret-collections.md) for supported providers, complete configuration options, consumer examples, execution scope and security. Do not invent collection fields or assume single-secret provider support implies collection support.
+
+### Runtime environment controls
+
+Use `runtime.environment` in repository configs or policies. Defaults are
+`loadFiles: true`, `inherit: true`, with `allow` omitted.
+
+```yaml
+runtime:
+  environment:
+    loadFiles: false
+    inherit: false
+    allow: [APP_REGION]
+```
+
+- `loadFiles: false` disables Rexo's automatic `.env` and `.rexo/.env` loading;
+  it does not disable ambient inheritance.
+- `inherit: false` restricts ambient native run-step variables and allows
+  containers to receive the explicitly selected names. Containers never
+  receive arbitrary ambient host variables. File loading remains independent.
+- `allow` is an array of unique portable environment variable names, valid only
+  with `inherit: false`. Native restricted steps retain available `PATH` and,
+  on Windows, `SystemRoot`, `COMSPEC`, `TEMP` and `TMP`.
+- Overlay order: applicable ambient values, essential native defaults, enabled
+  dotenv files (`.rexo/.env` wins), mapped secrets, Rexo-managed variables, then
+  explicit `container.env` for containers. Explicit host fallback uses native rules.
+- Properties merge field-by-field; child allowlists replace, `allow: []` clears,
+  and `inherit: true` without a child allowlist clears inherited allowlists.
+- Native names follow host casing. Container names are case-sensitive; Windows
+  rejects case-colliding container names with different values.
+
+Prefer explicit secret mappings for application credentials. Providers and
+Rexo-managed tools retain their own environment, so bootstrap credentials are
+not automatically passed to restricted steps. Template lookups still see Rexo's
+process environment and may differ from the run-step environment. Do not
+interpolate credentials into command text. These settings are not a sandbox:
+accessible files, application dotenv loading, container image variables and
+mounts remain accessible.
+
+Use the [runtime reference](https://github.com/agile-north/rexo/blob/main/docs/configuration/runtime.md#runtimeenvironment)
+for complete precedence and limitations, and consult documentation matching the
+installed Rexo release.

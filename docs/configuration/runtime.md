@@ -1,6 +1,6 @@
 # Runtime Configuration
 
-Configure runtime behavior, output paths, and push policies.
+Configure runtime behavior, run-step environments, output paths, and push policies.
 
 ---
 
@@ -34,12 +34,29 @@ external or persistent writes; read-only checks and planning continue normally.
 
 ## `runtime.environment`
 
-By default Rexo loads `.env` and `.rexo/.env`, and native run steps inherit the
-host environment. Container run steps do not forward arbitrary host variables.
-These defaults are unchanged when `runtime.environment` is omitted.
+Control which environment values Rexo loads and forwards to native and container
+run steps. Existing behavior is unchanged when this section is omitted. These
+settings are independent of [logical execution-environment selection](environments.md).
 
-Disable automatic loading of both repository dotenv files independently of
-ambient inheritance:
+### Properties and defaults
+
+| Property | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `loadFiles` | boolean | `true` | Automatically load repository `.env` and `.rexo/.env` files. |
+| `inherit` | boolean | `true` | Inherit ambient host variables in native run steps. Containers never receive arbitrary ambient host variables. |
+| `allow` | array of strings | Omitted | Ambient host variable names to forward to native and container run steps when `inherit: false`. |
+
+`allow` requires `inherit: false`, even for an empty list. Names must be unique
+under host name-comparison rules and match `[A-Za-z_][A-Za-z0-9_]*`.
+Missing allowed names are not materialized by the allowlist; another source
+may still supply that name.
+
+The controls are independent: disabling file loading does not disable ambient
+inheritance, and disabling ambient inheritance does not disable file overlays.
+
+### Common configurations
+
+Disable Rexo's automatic dotenv loading while preserving native ambient inheritance:
 
 ```yaml
 runtime:
@@ -47,7 +64,7 @@ runtime:
     loadFiles: false
 ```
 
-Opt in to a restricted native and container run-step environment with:
+Restrict ambient inheritance while retaining repository dotenv overlays:
 
 ```yaml
 runtime:
@@ -56,49 +73,68 @@ runtime:
     allow: [APP_REGION]
 ```
 
-`loadFiles` (default: `true`) controls Rexo's automatic loading of both
-repository files. `inherit` (default: `true`) controls inherited ambient
-variables for native run steps. `allow` selects ambient names to materialise
-when `inherit: false`; an absent allowed name remains absent. `allow` requires
-`inherit: false`. These controls are independent: setting `loadFiles: false`
-does not disable inheritance, and setting `inherit: false` does not disable
-dotenv overlays.
+Disable both automatic file loading and general ambient inheritance:
 
-The run-step overlay precedence is:
+```yaml
+runtime:
+  environment:
+    loadFiles: false
+    inherit: false
+    allow: [APP_REGION]
+```
 
-1. Inherited ambient variables, or explicitly allowed ambient variables when
-   inheritance is disabled. Containers never receive arbitrary ambient values.
-2. Essential native variables (`PATH`, and on Windows `SystemRoot`, `COMSPEC`,
-   `TEMP` and `TMP`), without replacing an explicitly selected value.
-3. Repository dotenv values, with `.rexo/.env` taking precedence over `.env`,
-   when `loadFiles` is enabled.
+These are configuration fragments. Omit `allow` or set `allow: []` if no
+additional ambient names are needed. Native essential variables, mapped secrets
+and Rexo-managed variables remain available. For an application example combining
+these settings with mapped secrets and optional collection members, see
+[isolated run steps with provider-backed mappings](secret-collections.md#isolated-run-steps-with-provider-backed-mappings).
+
+### Environment sources and precedence
+
+Here, restricted means `inherit: false`; file loading is controlled separately.
+
+| Source | Native default | Native restricted | Container default | Container restricted |
+| --- | --- | --- | --- | --- |
+| Arbitrary ambient host variables | Inherited | No | No | No |
+| Explicitly allowed ambient names | Not applicable | Yes | Not applicable | Yes |
+| Essential native variables | Inherited if present | Retained if present | No automatic forwarding | No automatic forwarding |
+| Repository dotenv values | If enabled | If enabled | If enabled | If enabled |
+| Mapped secrets | Yes | Yes | Yes | Yes |
+| Rexo-managed runtime variables | Yes | Yes | Yes | Yes |
+| Explicit `container.env` | Not applicable | Not applicable | Yes | Yes |
+| Container image-defined variables | Not applicable | Not applicable | Yes | Yes |
+
+For run-step overlays, apply the following order from lowest to highest precedence:
+
+1. Inherited ambient variables (native only), or explicitly allowed ambient
+   variables when inheritance is disabled.
+2. Essential native variables when inheritance is disabled: `PATH`, plus
+   `SystemRoot`, `COMSPEC`, `TEMP` and `TMP` on Windows. These do not
+   replace explicitly selected values.
+3. Repository dotenv values when enabled: `.env`, then `.rexo/.env`.
 4. Mapped secrets.
-5. Rexo-managed runtime variables.
-6. Explicit `container.env` values for containers only.
+5. Rexo-managed runtime variables (see [CI output emission](ci-output-emission.md)).
+6. Explicit `container.env` values (containers only).
 
-Later listed overlays replace earlier values with the same effective name. In
-particular, a loaded dotenv value overrides an inherited or allowlisted ambient
-value when both define the same variable.
+Later overlays replace earlier values with the same effective name. In particular,
+dotenv values override inherited or allowlisted ambient values in run steps.
+Container image defaults can be overridden by the environment Rexo forwards.
 
-Native variable names follow host semantics: case-insensitive on Windows and
-case-sensitive on Linux/macOS. Container environment keys remain
-case-sensitive on every host. An explicitly empty `allow: []` clears inherited
-allowlist entries. Runtime settings merge field-by-field: omitted child fields
-inherit, explicit `false` is retained, and a child allowlist replaces its
-parent. A child setting `inherit: true` without an `allow` field clears an
-inherited allowlist because allowlists only apply with inheritance disabled.
+This is a run-step contract, not a universal lookup order. Templates, secret
+providers and artifact credential resolution retain their respective lookup
+rules. For example, [template environment lookups](templates.md#template-variable-source)
+prefer process values over file fallback, and environment-backed secret
+collections prefer usable process values over usable file values.
+
+### Configuration inheritance and policies
+
+Runtime environment properties merge field-by-field across configuration layers.
+Omitted child fields inherit; explicit booleans are retained. A child allowlist
+replaces the inherited list, and `allow: []` clears it. A child setting
+`inherit: true` without an `allow` field clears an inherited allowlist.
 Explicitly setting both `inherit: true` and `allow` is invalid.
 
-On Windows, native dotenv overlays are merged by file layer using
-case-insensitive name matching, so `.rexo/.env` wins over `.env` even when the
-two files spell the same variable with different casing. Container keys remain
-case-sensitive, but Windows process environments are case-insensitive: Rexo
-rejects container environment names that differ only by case and have different
-values because the Docker client cannot reliably transport both. Use distinct
-names or the same value for both spellings. Docker authentication and other
-client environment values remain in the Docker process environment.
-
-The same configuration is available in reusable policies. For example:
+The same configuration is available in reusable policies:
 
 ```yaml
 $schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/policy.schema.json
@@ -111,20 +147,49 @@ runtime:
     allow: [APP_REGION]
 ```
 
-Reference the policy from the repository's `policySources`. Policy values are
-defaults; repository values override them field-by-field using the same merge
-rules.
+Reference the policy through the repository's `policySources`. Policy values are
+defaults; repository values override them using the same merge rules. Inspect
+the effective configuration with `rx config explain runtime.environment`.
+Do not place secret values in configuration or inspection output.
 
-Secret providers still run in Rexo's environment and can read their bootstrap
-credentials and approved env-backed collection members, independently of the
-run-step environment. Explicitly allowed or mapped values can still be exposed
-to a run step. Templates retain their existing environment access contract.
-These settings are not a sandbox: trusted commands can read accessible files,
-applications can load dotenv files themselves, container image variables and
-mounted files remain accessible, and Rexo-managed tools retain their own
-environment access. Secret masking does not guarantee against disclosure. Only
-authorize trusted commands and images, and avoid passing credentials through
-command text.
+### Platform-specific behavior
+
+Native variable names are case-insensitive on Windows and case-sensitive on
+Linux/macOS. On Windows, native dotenv overlays merge by file layer with
+case-insensitive name matching, so `.rexo/.env` wins over `.env` across
+case variants.
+
+Container environment names are case-sensitive. Windows host process
+environments are not: Rexo rejects case-colliding container names carrying
+different values because the Docker client cannot reliably transport both.
+Use distinct names or the same value for both spellings. See
+[container environment handling](containerized-run.md#environment-inheritance)
+for details. When explicit host fallback occurs, the native run-step rules
+apply.
+
+### Secret providers, templates and managed tools
+
+Secret providers still execute in Rexo's environment and can access their
+bootstrap credentials. Those credentials are not automatically forwarded to
+restricted run steps; explicitly allowed, mapped or otherwise exposed values
+can still reach a step. Use [secret mappings](secrets.md#secret-resolution-and-run-step-environments)
+rather than broad ambient inheritance when a command needs specific credentials.
+
+`loadFiles: false` disables Rexo's automatic repository dotenv loading, including
+file-backed lookups used by templates, secret resolution, version resolution,
+artifact credential checks and active diagnostics. It does not disable other
+ways that Rexo-managed tools or applications may access those files.
+`inherit: false` restricts run-step materialization, not Rexo's own environment.
+Templates retain access to process values under their existing contract.
+Docker authentication and other client settings remain available to Docker.
+
+### Security considerations
+
+Environment controls are not a sandbox. Trusted commands can read accessible
+files, applications can load dotenv files themselves, and container image
+variables and mounted files remain accessible. Secret masking is defense in
+depth, not a guarantee against disclosure. Authorize only trusted commands and
+images, and avoid placing credentials in command text or diagnostics.
 
 ## `runtime.commands`
 

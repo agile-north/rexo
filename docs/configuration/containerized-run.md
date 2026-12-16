@@ -131,20 +131,25 @@ for Docker builds, included in the image source hash, and removed after prefligh
 
 ## Environment Inheritance
 
-Environment passed into the container is merged in this order:
+Environment values forwarded to a container are merged from lowest to highest
+precedence:
 
-1. Repo env overlays from .env and .rexo/.env
-2. Mapped secrets and Rexo-managed variables
-3. step.container.env overrides
+1. Explicitly allowed ambient host variables (only when `runtime.environment.inherit: false`).
+2. Repository dotenv overlays (`.env`, then `.rexo/.env`, when file loading is enabled).
+3. Mapped secrets.
+4. Rexo-managed runtime variables.
+5. Explicit `container.env` overrides.
 
-Later values win when keys collide.
+Later values win when keys collide. Arbitrary host variables and native essential
+variables are not automatically forwarded. Image-defined variables remain
+available unless overridden by a forwarded value.
 
-Rexo forwards these names to Docker without putting their values in command
-arguments. Arbitrary host variables are not forwarded to the container. With
-`runtime.environment.inherit: false`, explicitly listed `allow` names are also
-forwarded; `loadFiles: false` disables the repository overlays. See
-[runtime environment controls](runtime.md#runtimeenvironment). Image-defined
-environment variables and files mounted into the container remain accessible.
+Rexo forwards variable names to Docker without placing their environment values
+in command arguments. The Docker client itself retains its host environment.
+Use `runtime.environment.loadFiles: false` to disable Rexo's repository overlays.
+See [runtime environment controls](runtime.md#runtimeenvironment) for the
+authoritative source matrix, configuration defaults and security limitations.
+Files mounted into the container, including the repository mount, remain accessible.
 
 Container environment names are case-sensitive. On Windows, however, the
 Docker client runs with a case-insensitive process environment. If the effective
@@ -241,7 +246,11 @@ containers:
 Only `error` and `host` are supported. `error` is the default. `host` applies only when the
 Docker runtime is not found; it does not turn image-build or container-command failures into
 successful host executions. The existing `container: false` and `container: none` forms remain
-explicit ways to request host execution.
+explicit ways to request host execution. When host fallback occurs, the native
+run-step environment rules apply, including the effective dotenv and inheritance
+settings, allowed ambient names, essential native variables and mapped secrets.
+Explicit `container.env` overrides are container-only. See
+[runtime environment controls](runtime.md#runtimeenvironment).
 
 ---
 

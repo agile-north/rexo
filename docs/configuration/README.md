@@ -25,6 +25,10 @@ container/native execution, local usage, and a minimal GitHub Actions workflow.
 For detailed run-step container wrapping behavior (scope, defaults, env precedence,
 fallback, and validation), see [Containerized Run Steps](./containerized-run.md).
 
+For dotenv loading, ambient inheritance, allowlists and run-step environment precedence, see
+[Runtime environment controls](runtime.md#runtimeenvironment). These controls are separate from
+logical execution-environment selection and do not isolate Rexo-managed tools or secret providers.
+
 For CLI config overrides, see [CLI Overrides](./overrides.md).
 
 For credential configuration, see [Secrets](./secrets.md) for individual items and shared concepts, and [Secret Collections](./secret-collections.md) for bulk provider imports, property defaults, provider capabilities and examples.
@@ -323,6 +327,10 @@ shows the effective values used by built-ins (not a requirement to persist every
 
   "runtime": {
     "dryRun": false,
+    "environment": {
+      "loadFiles": true,
+      "inherit": true
+    },
     "push": {
       "enabled": true,
       "noPushInPullRequest": false,
@@ -497,7 +505,8 @@ Detailed reference for each config section:
 - [Versioning](versioning.md) — Configure version providers and auto-detection
 - [Artifacts](../artifacts/README.md) — Configure artifact build/tag/push workflows
 - [Secrets](secrets.md) — Configure first-class secret providers and named secret items
-- [Runtime](runtime.md) — Configure output, push policy, tests, and analysis settings
+- [Secret collections](secret-collections.md) — Bulk imports, required and optional members, and provider chains
+- [Runtime](runtime.md) — Run-step environment controls, output paths, push policy and command defaults
 - [Template Variables](templates.md) — Use dynamic variables in step commands
 - [Execution environments](environments.md) — Selection, overlays and local promotion
 - [Containerized steps](containerized-run.md) — Host/container execution

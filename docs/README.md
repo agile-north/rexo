@@ -14,11 +14,11 @@ Rexo is a configuration-driven repository command runtime. Start with the workfl
 ## Configuration and execution
 
 - [Versioning](configuration/versioning.md)
-- [Runtime and output settings](configuration/runtime.md)
+- [Runtime and output settings](configuration/runtime.md) — run-step environment controls, output paths and push policy
 - [Templates and expressions](configuration/templates.md)
 - [Containers](configuration/containerized-run.md)
 - [Secrets](configuration/secrets.md) — individual secrets and shared provider concepts
-- [Secret collections](configuration/secret-collections.md) — bulk imports, provider capabilities, filtering and examples
+- [Secret collections](configuration/secret-collections.md) — bulk imports, required and optional members, provider capabilities and filtering
 - [Environment selection and local promotion](configuration/environments.md)
 - [CLI overrides](configuration/overrides.md)
 - [Structured output and manifests](configuration/output-contract.md)

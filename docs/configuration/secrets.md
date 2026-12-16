@@ -8,6 +8,29 @@ Choose `secrets.items` for individually configured named secrets, or [secret col
 - mapped runtime environment variables via `mapToEnv` (a variable name for an individual item, a boolean opt-in for a collection)
 - supported named-secret consumers, such as Windows host logon credentials via command/run-step `passwordSecret` and container secret mounts
 
+## Secret resolution and run-step environments
+
+Resolving a secret is distinct from exposing it to a command. A secret provider
+can use Rexo's ambient authentication environment even if native run steps do
+not inherit that environment. Containers do not automatically receive arbitrary
+host variables.
+
+- Use `mapToEnv` (or `mapToEnvs` for individual items) to expose resolved values
+  to run steps under the intended variable names.
+- Use `exposeInTemplates` only when a supported template needs the value. Template
+  access is separate from runtime environment mapping.
+- Use `requiredSecrets` to require a logical secret before the command starts;
+  it does not itself create an environment mapping.
+- Use [runtime environment controls](runtime.md#runtimeenvironment) to disable
+  automatic dotenv loading and/or general ambient inheritance. Provider bootstrap
+  credentials remain available to providers, not automatically to restricted steps.
+
+For an example combining restricted execution with mapped provider secrets,
+see [isolated run steps](secret-collections.md#isolated-run-steps-with-provider-backed-mappings).
+For collection-level and member-level requiredness, see
+[optional collection members](secret-collections.md#optional-collection-members).
+These controls do not constitute a sandbox.
+
 ## Windows Host Logon Passwords
 
 [`user`, optional `domain`, and `passwordSecret`](commands.md#host-execution-user-user)

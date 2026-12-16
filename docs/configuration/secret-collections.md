@@ -60,9 +60,10 @@ Collections can be declared under repository or policy `secrets.collections`, or
 | `selector` | string | Unset | Provider-specific collection identifier; required for 1Password. |
 | `prefix` | string | Unset | Select source names beginning with this prefix. |
 | `stripPrefix` | boolean | `false` | Remove the matching prefix from selected logical names; requires a prefix. |
-| `include` | array of strings | Unset | Select explicit source names; all effective included members must exist. |
+| `include` | array of strings | Unset | Select explicit source names; effective members must exist unless listed in `optional`. |
+| `optional` | array of strings | Unset | Included source names allowed to be absent. |
 | `exclude` | array of strings | Unset | Remove source names from the selection. |
-| `required` | boolean | `secrets.defaults.required`, otherwise `true` | Require a successfully resolved, non-empty collection. |
+| `required` | boolean | `secrets.defaults.required`, otherwise `true` | Require successful collection resolution and all non-optional included members. |
 | `mapToEnv` | boolean | `false` | Map imported values to same-name runtime environment variables. |
 | `exposeInTemplates` | boolean | `false` | Make imported members available as `{{secrets.NAME}}`. |
 | `stopOnFirstError` | boolean | `secrets.defaults.stopOnFirstError`, otherwise `false` | Stop after the first applicable candidate failure instead of trying another candidate. |
@@ -70,7 +71,7 @@ Collections can be declared under repository or policy `secrets.collections`, or
 
 Specify at most one of `provider`, `providerRef` and `providerChain`. If none is specified, Rexo uses the applicable `secrets.defaults.providerChain`, then `secrets.defaults.provider`, then `env`. The collection does not inherit individual-secret selectors from the default chain. Individual-secret `cache`, `mapToEnvs`, `env` and `fallbackToEnvironment` are not collection properties. Collection results are execution-scoped snapshots, not individual cache entries.
 
-Each `providerChain` route requires exactly one of `provider` and `providerRef`. Routes support `selector`, `runtime`, `prefix`, `stripPrefix`, `include`, `exclude` and `settings` overrides. Runtime values are `any` (default), `local`, `ci`, `unknown`, `github-actions`, `azure-devops`, `gitlab-ci` and `bitbucket-pipelines`. Runtime selectors do not imply the existence of a matching secret provider. Settings merge from named provider to collection to route; route filters replace their collection counterparts, including an explicit `stripPrefix: false`.
+Each `providerChain` route requires exactly one of `provider` and `providerRef`. Routes support `selector`, `runtime`, `prefix`, `stripPrefix`, `include`, `optional`, `exclude` and `settings` overrides. Runtime values are `any` (default), `local`, `ci`, `unknown`, `github-actions`, `azure-devops`, `gitlab-ci` and `bitbucket-pipelines`. Runtime selectors do not imply the existence of a matching secret provider. Settings merge from named provider to collection to route; route filters replace their collection counterparts, including an explicit `stripPrefix: false`.
 
 ## Provider capabilities
 
@@ -196,13 +197,13 @@ Rexo applies source-name filters before transforming names:
 
 For example, `prefix: APP_`, `include: [APP_API_KEY, APP_DATABASE_PASSWORD, APP_UNUSED]`, `exclude: [APP_UNUSED]` and `stripPrefix: true` require the source members `APP_API_KEY` and `APP_DATABASE_PASSWORD` and import `API_KEY` and `DATABASE_PASSWORD`.
 
-Filters are literal names or prefixes, not glob patterns. Omit unused lists; empty lists, duplicates, blank names and control characters are invalid. Source matching is case-sensitive except for environment-backed sources on Windows. Logical names are case-insensitive across the entire Rexo secret namespace. Empty/whitespace-only selected values are rejected; valid values are not intentionally trimmed. A candidate with no usable members is incomplete.
+Filters are literal names or prefixes, not glob patterns. Omit unused lists; empty include/exclude lists, duplicates, blank names and control characters are invalid. `optional` entries must be included source names not eliminated by the other filters. Source matching is case-sensitive except for environment-backed sources on Windows. Logical names are case-insensitive across the entire Rexo secret namespace. Empty/whitespace-only selected values are rejected; valid values are not intentionally trimmed. A candidate with no usable members is incomplete unless every included member is optional.
 
 For runtime mappings, use portable names beginning with a letter or underscore and containing only ASCII letters, digits and underscores. Template-exposed names cannot contain dots, braces or pipes. Rexo rejects reserved runtime mappings (including `REXO`/`REXO_*`, the configured CI output prefix and configured source-branch variable).
 
 ## Requiredness, fallback and precedence
 
-A required collection is resolved in preflight; an optional collection may be activated by required consumers, runtime mapping, template exposure, active diagnostics or on-demand resolution. A required consumer still fails if its logical secret cannot be resolved. Every effective included member must be present for a candidate to be complete, even if the final logical member is overridden by an individual item.
+A required collection is resolved in preflight; an optional collection may be activated by required consumers, runtime mapping, template exposure, active diagnostics or on-demand resolution. A required consumer still fails if its logical secret cannot be resolved. Every effective included member not listed in `optional` must be present for a candidate to be complete, even if the final logical member is overridden by an individual item. An absent optional member is not mapped. Existing `include` lists remain all-required when `optional` is omitted.
 
 Candidates are tried in declared order, skipping routes that do not match the current runtime. An incomplete candidate may fall back to the next applicable route unless `stopOnFirstError` is enabled. Rexo never merges members from multiple candidates of the same collection. Invalid configuration, unsupported capabilities, unsafe mappings and cancellation are not recoverable fallback cases. There is no implicit ambient environment fallback for collections; declare the appropriate env route.
 
@@ -285,7 +286,7 @@ Assumes `deploy.sh` exists and the chosen environment supplies the logical names
 
 ## Security and diagnostics
 
-Collection snapshots are held in memory for execution; they do not alter individual-secret caching. Rexo captures collection provider output privately and masks imported values. Masking is defense in depth, not a guarantee against disclosure by scripts, external tools or encoded/transformed values. Environment filters do not sanitize the ambient environment inherited by child processes. Limit provider permissions, avoid secret literals in configuration, and enable exposure only when needed.
+Collection snapshots are held in memory for execution; they do not alter individual-secret caching. Rexo captures collection provider output privately and masks imported values. Masking is defense in depth, not a guarantee against disclosure by scripts, external tools or encoded/transformed values. Collection filters alone do not sanitize the ambient environment inherited by native child processes; see [runtime environment controls](runtime.md#runtimeenvironment). Limit provider permissions, avoid secret literals in configuration, and enable exposure only when needed.
 
 ```bash
 rx check

@@ -49,9 +49,10 @@ Globally required secrets retain the existing preflight behavior.
 
 Keep login secrets out of template exposure and environment mappings. Rexo supplies the
 resolved password directly to Windows process creation, masks it in captured output/errors,
-and does not put it in command arguments or config/run-manifest output. Existing inherited
-environment variables are not sanitized: an env-backed password source remains in that
-environment. Choose a non-env provider if the child must not inherit the password source.
+and does not put it in command arguments or config/run-manifest output. By default an
+env-backed password source remains in the inherited environment. Use the
+[runtime environment controls](runtime.md#runtimeenvironment) or a non-env provider
+when the child must not inherit the password source.
 Secrets are handled in process memory; this is not a guarantee of encrypted memory storage.
 
 Container-only execution does not consume optional host logon credentials; explicit host

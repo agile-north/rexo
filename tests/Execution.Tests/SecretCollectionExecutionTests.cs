@@ -9,6 +9,62 @@ using Rexo.Execution.Secrets;
 public sealed class SecretCollectionExecutionTests
 {
     [Fact]
+    public async Task EntirelyOptionalIncludeMayResolveEmptyButLegacyIncludeFails()
+    {
+        var provider = new FakeCollectionProvider("custom", new Dictionary<string, string>());
+        var registry = SecretProviderRegistry.CreateDefault();
+        registry.Register(provider);
+        var collection = new RepoSecretCollectionConfig
+        {
+            Provider = "custom",
+            Include = ["OPTIONAL_MEMBER"],
+            Optional = ["OPTIONAL_MEMBER"],
+            MapToEnv = true,
+        };
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig> { ["application"] = collection },
+            },
+        };
+        using (var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry))
+        {
+            var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+            Assert.True(result.Success);
+            Assert.Empty(result.MappedEnvironment);
+        }
+
+        config.Secrets.Collections["application"] = collection with { Optional = null };
+        using var legacy = new ConfigSecretResolver(config, new Dictionary<string, string>(), registry);
+        Assert.False((await legacy.PreflightRequiredAsync(CancellationToken.None)).Success);
+    }
+
+    [Fact]
+    public async Task OptionalMembersMustBelongToEffectiveInclude()
+    {
+        var config = new RepoConfig("collections", [], [])
+        {
+            Secrets = new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = new()
+                    {
+                        Provider = "env",
+                        Include = ["APP_REQUIRED"],
+                        Optional = ["APP_OTHER"],
+                    },
+                },
+            },
+        };
+        using var resolver = new ConfigSecretResolver(config, new Dictionary<string, string>(), SecretProviderRegistry.CreateDefault());
+        var result = await resolver.PreflightRequiredAsync(CancellationToken.None);
+        Assert.False(result.Success);
+        Assert.Contains(result.Errors, error => error.Message.Contains("optional members", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task EnvironmentCollectionFiltersPrefixStripsAndMapsValues()
     {
         var prefix = "REXO_COLLECTION_TEST_";

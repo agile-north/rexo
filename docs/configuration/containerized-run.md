@@ -133,13 +133,18 @@ for Docker builds, included in the image source hash, and removed after prefligh
 
 Environment passed into the container is merged in this order:
 
-1. Host process environment
-2. Repo env overlays from .env and .rexo/.env
+1. Repo env overlays from .env and .rexo/.env
+2. Mapped secrets and Rexo-managed variables
 3. step.container.env overrides
 
 Later values win when keys collide.
 
-This gives native-feeling behavior while still allowing explicit overrides per step.
+Rexo forwards these names to Docker without putting their values in command
+arguments. Arbitrary host variables are not forwarded to the container. With
+`runtime.environment.inherit: false`, explicitly listed `allow` names are also
+forwarded; `loadFiles: false` disables the repository overlays. See
+[runtime environment controls](runtime.md#runtimeenvironment). Image-defined
+environment variables and files mounted into the container remain accessible.
 
 Rexo injects a `REXO_*` runtime variable set for run steps (derived from the same
 manifest contract used by CI output emission), including values such as command

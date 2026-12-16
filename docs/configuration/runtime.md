@@ -32,6 +32,35 @@ external or persistent writes; read-only checks and planning continue normally.
 - `NO_COLOR` disables ANSI colors by default when set to a non-empty value.
 - `--no-color` and `--color` override the environment preference for one invocation.
 
+## `runtime.environment`
+
+By default Rexo loads `.env` and `.rexo/.env`, and native run steps inherit the
+host environment. Opt in to a restricted run-step environment with:
+
+```yaml
+runtime:
+  environment:
+    loadFiles: false
+    inherit: false
+    allow: [APP_REGION]
+```
+
+`loadFiles: false` disables Rexo's automatic loading of both repository files.
+`inherit: false` clears inherited variables from native run steps and forwards
+only `allow` names, mapped secrets, and Rexo-managed variables. Native execution
+also retains `PATH` and, on Windows, `SystemRoot`, `COMSPEC`, `TEMP`, and `TMP`.
+Container run steps receive allowed names, mapped secrets, Rexo variables and
+explicit `container.env`; image-defined variables remain. `allow` requires
+`inherit: false`; absent names remain absent. File loading and inheritance are
+independent settings, so disable both when both boundaries are needed.
+
+Secret providers still run in Rexo's environment and can read their bootstrap
+credentials and approved env-backed collection members. These settings are not
+a sandbox: providers, Docker and other Rexo-managed tools can inherit the host
+environment, templates can access environment values, and an application can
+read mounted files or load dotenv files itself. Only authorize trusted commands
+and images, and avoid passing credentials through command text.
+
 ## `runtime.commands`
 
 Controls command delegation depth, fallback merge behavior for same-name command collisions,

@@ -14,6 +14,56 @@ public sealed class RepoConfigurationLoaderTests
     };
 
     [Fact]
+    public async Task RuntimeEnvironmentMergesFieldByFieldAcrossLayers()
+    {
+        var root = Path.Join(Path.GetTempPath(), $"rexo-runtime-env-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Join(root, "base.json"), """
+                {
+                  "$schema": "rexo.schema.json",
+                  "schemaVersion": "1.0",
+                  "name": "base",
+                  "runtime": { "environment": { "loadFiles": false, "inherit": false, "allow": ["APP_BASE"] } }
+                }
+                """);
+            var child = Path.Join(root, "child.json");
+            await File.WriteAllTextAsync(child, """
+                {
+                  "$schema": "rexo.schema.json",
+                  "schemaVersion": "1.0",
+                  "name": "child",
+                  "extends": ["base.json"],
+                  "runtime": { "environment": { "allow": ["APP_CHILD"] } }
+                }
+                """);
+            var config = await RepoConfigurationLoader.LoadAsync(child, CancellationToken.None);
+            Assert.False(config.Runtime!.Environment!.LoadFiles);
+            Assert.False(config.Runtime.Environment.Inherit);
+            Assert.Equal(["APP_CHILD"], config.Runtime.Environment.Allow);
+            EnvironmentConfigurationValidator.Validate(config);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void RuntimeEnvironmentAllowRequiresDisabledInheritance()
+    {
+        var config = new RepoConfig("test", [], [])
+        {
+            Runtime = new RepoRuntimeConfig
+            {
+                Environment = new RepoRuntimeEnvironmentConfig(Allow: ["APP_ALLOWED"]),
+            },
+        };
+        Assert.Throws<FormatException>(() => EnvironmentConfigurationValidator.Validate(config));
+    }
+
+    [Fact]
     public async Task LoadAsyncParsesMinimalConfig()
     {
         var path = Path.Join(Path.GetTempPath(), $"repo-{Guid.NewGuid():N}.json");

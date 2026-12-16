@@ -260,7 +260,9 @@ public sealed class ConfigCommandLoader
             normalizedCommandConfig.MaxDepth ?? globalMaxDepth);
         var gitInfo = await Git.GitDetector.DetectAsync(repositoryRoot, cancellationToken);
         var ciInfo = CiDetector.Detect();
-        var fileEnvironment = RepositoryEnvironmentFiles.Load(repositoryRoot);
+        var fileEnvironment = config.Runtime?.Environment?.LoadFiles == false
+            ? new Dictionary<string, string>(StringComparer.Ordinal)
+            : RepositoryEnvironmentFiles.Load(repositoryRoot);
         var secretConfig = commandConfig.UsesEnvironment == true
             ? config
             : config with
@@ -302,6 +304,9 @@ public sealed class ConfigCommandLoader
                 Args = invocation.Args,
                 Options = BuildOptionsWithDefaults(invocation.Options, normalizedCommandConfig),
                 FileEnvironment = fileEnvironment,
+                LoadEnvironmentFiles = config.Runtime?.Environment?.LoadFiles != false,
+                InheritRuntimeEnvironment = config.Runtime?.Environment?.Inherit != false,
+                AllowedRuntimeEnvironment = config.Runtime?.Environment?.Allow ?? [],
                 ResolvedSecrets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
                 SecretMaskingValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
                 SecretMetadata = new Dictionary<string, SecretResolutionMetadata>(StringComparer.OrdinalIgnoreCase),
@@ -1236,7 +1241,7 @@ public sealed class ConfigCommandLoader
                 skipReasons.Add(reason);
             }
 
-            foreach (var credentialCheck in GetCredentialChecks(artifact, ctx.RepositoryRoot, ctx.MappedSecretEnvironment))
+            foreach (var credentialCheck in GetCredentialChecks(artifact, ctx.RepositoryRoot, ctx.MappedSecretEnvironment, ctx.LoadEnvironmentFiles))
             {
                 if (!credentialCheck.Available)
                 {
@@ -1327,10 +1332,11 @@ public sealed class ConfigCommandLoader
     internal static IReadOnlyList<PlanCredentialCheck> GetCredentialChecks(
         RepoArtifactConfig artifact,
         string repositoryRoot,
-        IReadOnlyDictionary<string, string> mappedSecretEnvironment)
+        IReadOnlyDictionary<string, string> mappedSecretEnvironment,
+        bool loadEnvironmentFiles = true)
     {
         var fileEnv = Artifacts.FeedAuthResolver.OverlayMappedEnvironment(
-            RepositoryEnvironmentFiles.Load(repositoryRoot),
+            RepositoryEnvironmentFiles.Load(repositoryRoot, loadEnvironmentFiles),
             mappedSecretEnvironment);
         var ciInferenceEnabled = IsArtifactCiInferenceEnabled(artifact.Settings);
 

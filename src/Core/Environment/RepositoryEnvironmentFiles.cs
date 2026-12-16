@@ -6,9 +6,16 @@ namespace Rexo.Core.Environment;
 /// </summary>
 public static class RepositoryEnvironmentFiles
 {
-    public static IReadOnlyDictionary<string, string> Load(string repositoryRoot)
+    public static IReadOnlyDictionary<string, string> Load(string repositoryRoot) => Load(repositoryRoot, true);
+
+    public static IReadOnlyDictionary<string, string> Load(string repositoryRoot, bool enabled)
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (!enabled)
+        {
+            return values;
+        }
+
         MergeFile(Path.Join(repositoryRoot, ".env"), values);
         MergeFile(Path.Join(repositoryRoot, ".rexo", ".env"), values);
         return values;

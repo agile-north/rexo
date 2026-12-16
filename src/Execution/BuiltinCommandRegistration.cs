@@ -341,7 +341,7 @@ public static class BuiltinCommandRegistration
                         ? configuredName
                         : null;
                     environmentName = string.IsNullOrWhiteSpace(environmentName) ? "VERSION" : environmentName;
-                    var fileEnvironment = RepositoryEnvironmentFiles.Load(workingDirectory);
+                    var fileEnvironment = RepositoryEnvironmentFiles.Load(workingDirectory, config.Runtime?.Environment?.LoadFiles != false);
                     var hasEnvironmentValue =
                         !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(environmentName)) ||
                         fileEnvironment.TryGetValue(environmentName, out var fileValue) &&
@@ -474,7 +474,7 @@ public static class BuiltinCommandRegistration
                     continue;
                 }
 
-                var credentials = ConfigCommandLoader.GetCredentialChecks(artifact, workingDirectory, mappedSecrets);
+                var credentials = ConfigCommandLoader.GetCredentialChecks(artifact, workingDirectory, mappedSecrets, config.Runtime?.Environment?.LoadFiles != false);
                 if (credentials.Count == 0)
                 {
                     findings.Add(new CheckFinding(
@@ -1374,7 +1374,7 @@ public static class BuiltinCommandRegistration
         }
 
         var fileEnvironment = resolveProviders
-            ? RepositoryEnvironmentFiles.Load(invocation.WorkingDirectory)
+            ? RepositoryEnvironmentFiles.Load(invocation.WorkingDirectory, config.Runtime?.Environment?.LoadFiles != false)
             : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         using var resolver = new ConfigSecretResolver(config!, fileEnvironment, SecretProviderRegistry.CreateDefault());
         IReadOnlyList<RexoError> passiveErrors = resolveProviders

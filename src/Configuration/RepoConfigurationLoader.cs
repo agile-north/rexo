@@ -716,7 +716,21 @@ public sealed partial class RepoConfigurationLoader
         return new RepoRuntimeConfig(
             DryRun: child.DryRun ?? @base.DryRun,
             Push: MergePushConfig(@base.Push, child.Push),
-            Commands: MergeRuntimeCommandsConfig(@base.Commands, child.Commands));
+            Commands: MergeRuntimeCommandsConfig(@base.Commands, child.Commands))
+        {
+            Environment = MergeRuntimeEnvironmentConfig(@base.Environment, child.Environment),
+        };
+    }
+
+    private static RepoRuntimeEnvironmentConfig? MergeRuntimeEnvironmentConfig(
+        RepoRuntimeEnvironmentConfig? @base, RepoRuntimeEnvironmentConfig? child)
+    {
+        if (@base is null) return child;
+        if (child is null) return @base;
+        return new RepoRuntimeEnvironmentConfig(
+            LoadFiles: child.LoadFiles ?? @base.LoadFiles,
+            Inherit: child.Inherit ?? @base.Inherit,
+            Allow: child.Allow ?? @base.Allow);
     }
 
     private static RepoPushConfig? MergePushConfig(RepoPushConfig? @base, RepoPushConfig? child)

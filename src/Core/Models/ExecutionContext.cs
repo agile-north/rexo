@@ -30,6 +30,9 @@ public sealed record ExecutionContext(
     public IReadOnlyDictionary<string, string?> Options { get; init; } = new Dictionary<string, string?>();
     [JsonIgnore]
     public IReadOnlyDictionary<string, string> FileEnvironment { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+    public bool LoadEnvironmentFiles { get; init; } = true;
+    public bool InheritRuntimeEnvironment { get; init; } = true;
+    public IReadOnlyList<string> AllowedRuntimeEnvironment { get; init; } = [];
     [JsonIgnore]
     public IReadOnlyDictionary<string, string> ResolvedSecrets { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
@@ -83,7 +86,7 @@ public sealed record ExecutionContext(
 
     public string? GetEnvironmentValue(string name) =>
         System.Environment.GetEnvironmentVariable(name)
-        ?? (FileEnvironment.TryGetValue(name, out var value) ? value : null);
+        ?? (LoadEnvironmentFiles && FileEnvironment.TryGetValue(name, out var value) ? value : null);
 
     public override string ToString() =>
         $"Execution context: repository={RepositoryRoot}, branch={Branch}, ci={IsCi}";

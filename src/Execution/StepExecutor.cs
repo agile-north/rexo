@@ -11,6 +11,8 @@ using Rexo.Core.Models;
 
 public sealed class StepExecutor : IStepExecutor, IDisposable
 {
+    private static readonly string[] WindowsEssentialEnvironment = ["PATH", "SystemRoot", "COMSPEC", "TEMP", "TMP"];
+    private static readonly string[] UnixEssentialEnvironment = ["PATH"];
     private const string ContainerSourceHashLabel = "rexo.container.sourceHash";
     private const string DockerCommandEnvVar = "REXO_DOCKER_COMMAND";
 
@@ -281,7 +283,7 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
                 RefreshSecretMaskingValues(context, secrets);
             }
 
-            return await ShellRunner.RunAsync(
+            return await ShellRunner.RunWithEnvironmentPolicyAsync(
                 command,
                 context.RepositoryRoot,
                 environment: BuildNativeRunEnvironment(context),
@@ -289,7 +291,8 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
                 cancellationToken: cancellationToken,
                 user: user,
                 domain: domain,
-                password: password);
+                password: password,
+                inheritEnvironment: context.InheritRuntimeEnvironment);
         }
         catch (Exception ex) when (
             (step.User is not null || step.Domain is not null || step.PasswordSecret is not null) &&
@@ -414,7 +417,7 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
             if (debugEnabled)
             {
                 Console.WriteLine($"[debug] Container invocation: docker {string.Join(" ", dockerArgs.Select(arg => QuoteForDebug(SecretMasker.Mask(arg, secrets))))}");
-                Console.WriteLine($"[debug] Container env materialization: host+file+runtime+container.env (effective={containerEnvironment.Count}, file={context.FileEnvironment.Count}, containerOverrides={(container.Env?.Count ?? 0)})");
+                Console.WriteLine($"[debug] Container env materialization: selected host+file+runtime+container.env (effective={containerEnvironment.Count}, file={context.FileEnvironment.Count}, containerOverrides={(container.Env?.Count ?? 0)})");
             }
 
             var result = await ShellRunner.RunProcessAsync(
@@ -1132,9 +1135,17 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
     {
         var env = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        foreach (var (key, value) in context.FileEnvironment)
+        if (!context.InheritRuntimeEnvironment)
         {
-            env[key] = value;
+            AddAllowedRuntimeEnvironment(env, context);
+        }
+
+        if (context.LoadEnvironmentFiles)
+        {
+            foreach (var (key, value) in context.FileEnvironment)
+            {
+                env[key] = value;
+            }
         }
 
         foreach (var (key, value) in context.MappedSecretEnvironment)
@@ -1161,9 +1172,33 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
     private static Dictionary<string, string?> BuildNativeRunEnvironment(ExecutionContext context)
     {
         var env = new Dictionary<string, string?>(StringComparer.Ordinal);
-        foreach (var (key, value) in context.FileEnvironment)
+        if (!context.InheritRuntimeEnvironment)
         {
-            env[key] = value;
+            var allowed = new Dictionary<string, string>(StringComparer.Ordinal);
+            AddAllowedRuntimeEnvironment(allowed, context);
+            foreach (var (key, value) in allowed)
+            {
+                env[key] = value;
+            }
+
+            foreach (var name in OperatingSystem.IsWindows()
+                ? WindowsEssentialEnvironment
+                : UnixEssentialEnvironment)
+            {
+                var value = Environment.GetEnvironmentVariable(name);
+                if (value is not null)
+                {
+                    env.TryAdd(name, value);
+                }
+            }
+        }
+
+        if (context.LoadEnvironmentFiles)
+        {
+            foreach (var (key, value) in context.FileEnvironment)
+            {
+                env[key] = value;
+            }
         }
 
         foreach (var (key, value) in context.MappedSecretEnvironment)
@@ -1177,6 +1212,20 @@ public sealed class StepExecutor : IStepExecutor, IDisposable
         }
 
         return env;
+    }
+
+    private static void AddAllowedRuntimeEnvironment(
+        Dictionary<string, string> env,
+        ExecutionContext context)
+    {
+        foreach (var name in context.AllowedRuntimeEnvironment)
+        {
+            var value = Environment.GetEnvironmentVariable(name);
+            if (value is not null)
+            {
+                env[name] = value;
+            }
+        }
     }
 
     private static Dictionary<string, string> BuildRexoStepEnvironment(ExecutionContext context)

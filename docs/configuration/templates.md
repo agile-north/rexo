@@ -17,6 +17,9 @@ Environment variable source behavior:
   - `.rexo/.env` (higher file precedence)
   - `.env` (root)
 - This applies to template `{{env.<VAR>}}` lookups and provider environment-driven behavior.
+- `runtime.environment.loadFiles: false` disables the file fallback. Template lookups
+  still see Rexo's process environment even when run-step inheritance is disabled;
+  see [runtime environment controls](runtime.md#runtimeenvironment).
 
 ---
 

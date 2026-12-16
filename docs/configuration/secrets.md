@@ -122,15 +122,16 @@ If no inline provider is set, Rexo evaluates these chains in order:
 
 If a provider chain is configured, Rexo evaluates candidates in order and skips candidates whose `runtime` does not match the current process:
 
-- `local` matches non-CI execution
+- `any` (or an omitted runtime) matches all contexts
 - `ci` matches any detected CI, including AWX
 - `local` matches non-CI execution, including standalone Ansible
+- `unknown` matches generic CI
 - `awx` and `ansible` match only their explicitly selected execution contexts
 - a named CI provider such as `github-actions`, `azure-devops`, `gitlab-ci`, or `bitbucket-pipelines` matches that provider
 
 Routes can also override `selector` and `env`, so the same secret item name can keep one logical identity while pointing at different backing names in different runtimes or providers. Exact and broad runtime routes may both apply; declared provider-chain order remains authoritative.
 
-The built-in `github-actions`, `azure-devops`, `gitlab-ci`, `awx`, and `ansible` secret providers are environment-backed aliases: they resolve explicitly supplied values from the current process or file environment and do not call provider APIs. AWX and standalone Ansible contexts require the explicit `REXO_AUTOMATION_CONTEXT` marker; see the [integration guide](../integrations/ansible.md).
+The built-in `github-actions`, `azure-devops`, `gitlab-ci`, `awx`, and `ansible` individual secret providers read the current process environment; they do not call provider APIs. The ordinary `env` resolver (including an enabled individual environment fallback) also supports repository environment files and implicit `op://` references. Environment-backed [collections](secret-collections.md#provider-capabilities) share the collection resolver, including file-backed sources. AWX and standalone Ansible runtime detection requires the explicit `REXO_AUTOMATION_CONTEXT` marker; explicitly using either provider does not. See the [integration guide](../integrations/ansible.md).
 
 For advanced GitLab scenarios, use provider type `gitlab` with mode-specific settings.
 

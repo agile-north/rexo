@@ -83,8 +83,8 @@ Each `providerChain` route requires exactly one of `provider` and `providerRef`.
 | `azure-devops` | Yes | Yes | Variables explicitly provided to the process or environment files; filter required. |
 | `gitlab-ci` | Yes | Yes | Variables explicitly provided to the process or environment files; filter required. |
 | `gitlab` (env mode) | Yes | Yes | Same environment-backed behavior; filter required. |
-| `awx` | Yes | Yes | Values explicitly supplied to the process or file environment; filter required. |
-| `ansible` | Yes | Yes | Values explicitly supplied to the process or file environment; filter required. |
+| `awx` | Yes | Yes | Individual: process variables. Collections: process and repository environment files; filter required. |
+| `ansible` | Yes | Yes | Individual: process variables. Collections: process and repository environment files; filter required. |
 | `gitlab` (variables API) | Yes | No | Use individual secrets or an explicit supported collection provider. |
 | `gitlab` (vault mode) | Yes | No | Use individual secrets or an explicit supported collection provider. |
 

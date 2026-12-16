@@ -18,6 +18,32 @@ It does not call AWX or Automation Controller APIs, enumerate credentials, decry
 discover inventory or variables, start playbooks, or choose a deployment environment. It adds no
 packages and does not require AWX or Ansible to be installed on a Rexo user's workstation.
 
+## Quickstart
+
+Rexo must already be installed on the host or execution-environment image that runs the task.
+Use a Rexo build containing this integration. No additional Rexo plugin, Ansible collection or
+controller API credential is required.
+
+For a quick context-only check in a Git repository, run the following in a POSIX shell with
+`jq` installed. This invokes the existing version command, not a deployment:
+
+```bash
+(
+  unset GITHUB_ACTIONS TF_BUILD GITLAB_CI BITBUCKET_BUILD_NUMBER CI
+  result_dir="$(mktemp -d)"
+  trap 'rm -rf "$result_dir"' EXIT
+  REXO_AUTOMATION_CONTEXT=awx REXO_AUTOMATION_JOB_ID=1234 \
+    rx --json-file "$result_dir/result.json" version
+  jq -e '.CiProvider == "awx" and .IsCi == true and .CiBuildId == "1234"' \
+    "$result_dir/result-manifest.json"
+)
+```
+
+Use a repository without required external credentials for this smoke test. For a complete
+credential and execution test, see the [maintainer fixture](#reproducible-local-synthetic-fixture).
+Without the marker, ordinary Ansible command tasks can already invoke Rexo and pass environment
+variables; the new contract adds runtime identity and metadata, not a different execution engine.
+
 ## Explicit execution context
 
 Set the marker in the actual process environment of the `rx` task:
@@ -42,8 +68,14 @@ while an Ansible marker does not downgrade generic CI.
 | AWX / Automation Controller | `awx` | `true` |
 | Standalone Ansible | `ansible` | `false` |
 
+Detection order is GitHub Actions, Azure DevOps, GitLab CI, Bitbucket Pipelines, explicit AWX,
+generic `CI=true`, explicit standalone Ansible, then local. The marker must reach the invoking
+process; repository `.env` files and secret mappings do not activate the parent context.
+A child process launched with its own explicit marker is a separate invocation.
+
 The marker is an externally supplied process value, not authentication, authorization, proof of
-platform identity, or approval to deploy or publish.
+platform identity, or approval to deploy or publish. Opting into AWX enables existing CI-aware
+behavior (including automatic output and CI runtime routes); it does not override publication gates.
 
 ### Optional metadata contract
 
@@ -60,12 +92,20 @@ Only these process variables are read when a supported marker is selected:
 
 Empty values are omitted. Metadata longer than 4,096 characters or containing control or
 multiline characters is omitted without failing execution. A job URL must not contain credentials
-or query parameters; a UI fragment is allowed. Do not include tokens, credentials, or other
+or a literal `?` (including in a fragment); an ordinary UI fragment is allowed. Do not include tokens, credentials, or other
 sensitive data in it. Rexo does not derive a URL or make a network request.
 
 Metadata is deliberately not copied to the repository name, branch, tag, pull-request state,
 commit SHA, or run attempt. Rexo's Git detector remains authoritative for the repository being
 executed. In particular, AWX project SCM metadata may describe a different checkout.
+
+The existing public surfaces are `{{ci.provider}}`, `{{ci.isCi}}`, `{{ci.buildId}}`,
+`{{ci.runNumber}}`, `{{ci.workflowName}}`, `{{ci.actor}}` and `{{ci.buildUrl}}`, and their
+corresponding PascalCase manifest properties (for example `CiProvider` and `CiBuildId`).
+`JobName` is part of the internal context and is used as the workflow-name fallback; it is not
+a separate public manifest or template property. AWX and Ansible supply no branch, tag or
+pull-request metadata through this bridge. See [template variables](../configuration/templates.md)
+and [structured output](../configuration/output-contract.md).
 
 ### Source branch and deployment environment
 
@@ -159,8 +199,9 @@ declared by the consuming repository.
       when: not ansible_check_mode
 ```
 
-Optional AWX variables are defaulted because scheduled, callback, and independently launched jobs
-may not provide the same metadata. The marker alone is sufficient to identify the requested
+The AWX job variables in this example are supplied to the playbook by the controller, not inferred
+from the process environment. Optional AWX variables are defaulted because scheduled, callback,
+and independently launched jobs may not provide the same metadata. The marker alone is sufficient to identify the requested
 context; missing optional metadata does not fail detection.
 
 To pass an explicit deployment environment, use the existing CLI contract and an operator-owned
@@ -186,12 +227,17 @@ derive the target from an inventory or job template name.
 
 ### Rexo on a remote managed host
 
-When `rx` runs on a managed host rather than on AWX's execution environment, install Rexo and
+When `rx` runs on a managed host rather than in the AWX execution environment, install Rexo and
 provide the repository and required tools on that host. Explicitly pass only the needed metadata
 to the task environment. Controller-side files, tools, and credentials are not automatically
 available remotely. Privilege escalation and connection settings may change which environment
 variables the process sees; do not preserve or forward the full environment across privilege
 boundaries.
+
+The same `command` task works in a remote-targeted play (for example `hosts: managed_hosts`),
+provided its `chdir` names the checkout on that remote host. Retain the explicit AWX marker and
+job metadata in the task's `environment`. To run on the execution-environment host instead, use
+the localhost play shown above. These are different execution locations, not different Rexo providers.
 
 ## Secrets
 
@@ -213,7 +259,14 @@ secrets:
 
 Use `provider: ansible` for the standalone Ansible alias. The selector is the exact source
 environment-variable name; the configured `mapToEnv` remains the runtime name consumed by the
-command.
+command. These two aliases perform an exact-name process-environment lookup for individual
+secrets (with the operating system's case rules); they do not themselves read repository
+environment files or dereference `op://` strings. The existing individual-secret
+`fallbackToEnvironment` setting may allow the ordinary `env` resolver to do so on failure.
+Set `fallbackToEnvironment: false` when the explicitly configured provider or chain must be
+authoritative. See [individual secret resolution](../configuration/secrets.md#provider-resolution).
+
+### Collections
 
 Collections must filter the ambient environment with a prefix or explicit include list:
 
@@ -241,10 +294,42 @@ secrets:
       mapToEnv: true
 ```
 
-An unrestricted environment collection is invalid. Existing process-variable precedence,
-file-backed environment behavior, collection ownership, atomic fallback, mappings, template
-exposure, and masking are unchanged. A source value is not proof that it came from AWX; the
-orchestrator must explicitly supply it.
+An unrestricted environment collection is invalid. Both aliases reuse the environment collection
+resolver: non-empty process values take precedence over repository environment-file values, and
+environment-backed `op://` references follow existing Rexo resolution rules. Collection fallback
+is atomic; mappings and template exposure are independent opt-ins. Neither alias establishes
+credential provenance. A source value may originate from an injected credential or a file.
+
+### Runtime-aware provider chains
+
+A provider name chooses the secret source; a runtime selector decides whether a route applies.
+For example, configure one logical collection across AWX, standalone Ansible and ordinary CI:
+
+```yaml
+secrets:
+  collections:
+    application:
+      providerChain:
+        - provider: awx
+          runtime: awx
+        - provider: ansible
+          runtime: ansible
+        - provider: env
+          runtime: ci
+        - provider: env
+          runtime: local
+      include: [API_KEY, DATABASE_PASSWORD]
+      mapToEnv: true
+```
+
+Every route uses the same allowlist. `ci` also matches AWX, and `local` also matches standalone
+Ansible; the declared order is authoritative. A complete candidate wins without merging
+partial results from other candidates. Omit broad fallback routes if the source must be
+restricted to the two automation contexts. Use the ordinary `env` provider for deployments
+that need no runtime-specific source or diagnostics. See the [collection reference](../configuration/secret-collections.md)
+for requiredness, filtering, fallback and collision behavior.
+
+### AWX credential injection
 
 AWX custom credentials can inject process environment values. For example, an illustrative custom
 credential type may declare:
@@ -278,16 +363,24 @@ values can still be visible to privileged local processes and external tools.
 
 ## Structured results and AWX workflows
 
-Use Rexo's existing `--json-file` option instead of parsing human-readable output:
+Use Rexo's existing `--json-file` option instead of parsing human-readable output. For example,
+write to a private temporary directory:
 
 ```bash
-rx --json-file /tmp/rexo-result.json verify
+(
+  result_dir="$(mktemp -d)"
+  trap 'rm -rf "$result_dir"' EXIT
+  rx --json-file "$result_dir/result.json" verify
+)
 ```
 
+Inspect or transfer only the necessary result fields before removing the directory. The complete
+result may contain command output or other sensitive details.
+
 The file contains the existing `CommandResult`; Rexo also writes a neighboring run-manifest
-sidecar. See the [output contract](../configuration/output-contract.md) for field names,
+sidecar (for `result.json`, the sidecar is `result-manifest.json`). See the [output contract](../configuration/output-contract.md) for field names,
 serialization, and sidecar naming. Do not publish the complete result or manifest to an AWX
-workflow.
+workflow. Keep result files private and clean them up.
 
 AWX workflow artifacts are playbook-owned. Use `ansible.builtin.set_stats` to publish an explicit
 allowlist of non-sensitive fields:
@@ -350,6 +443,7 @@ failure. It assumes a POSIX execution environment:
           register: rexo_command
           changed_when: false
           failed_when: false
+          no_log: true
 
         - name: Check that the structured result was written
           ansible.builtin.stat:
@@ -434,17 +528,30 @@ credentials merely to identify the runtime.
 
 ### Reproducible local synthetic fixture
 
-This fixture is supported on POSIX shells (Linux, macOS, or WSL) and requires Git, `rx` on `PATH`,
-`jq`, and a POSIX `sh`. It uses only synthetic values and requires neither AWX nor Ansible.
-`rx secrets doctor` loads and validates the fixture against the installed CLI's schema before
-resolving the synthetic values.
+This fixture uses Bash on Linux, macOS or WSL, Git, `rx` on `PATH`, `jq` and POSIX `sh`.
+It uses only synthetic values and requires neither AWX nor Ansible. Save the block below as
+`verify-rexo-automation.sh` and execute `bash verify-rexo-automation.sh`. To retain the checkout
+and result files for the subsequent live tests, run `KEEP_FIXTURE=1 bash verify-rexo-automation.sh`
+instead. Do not source the script into your interactive shell.
+
+`rx secrets doctor` and `rx secrets preflight` exercise the installed CLI's configuration
+loading and provider resolution. The JSON assertions below fail the script if the expected
+context or result does not match.
 
 ```bash
 set -eu
 
+umask 077
 test_root="$(mktemp -d)"
-trap 'rm -rf "$test_root"' EXIT
 repository="$test_root/repository"
+cleanup() {
+  if [ "${KEEP_FIXTURE:-0}" = 1 ]; then
+    printf 'Retained fixture: %s\n' "$repository"
+  else
+    rm -rf "$test_root"
+  fi
+}
+trap cleanup EXIT
 rx_bin="$(command -v rx)"
 mkdir -p "$repository/.rexo"
 
@@ -536,7 +643,7 @@ git -C "$repository" init -q
 git -C "$repository" config user.name "Rexo Integration Test"
 git -C "$repository" config user.email "rexo-integration@example.invalid"
 git -C "$repository" add .
-git -C "$repository" commit -q -m "Add synthetic Rexo fixture"
+git -C "$repository" -c commit.gpgsign=false commit -q -m "Add synthetic Rexo fixture"
 
 run_local_simulation() {
   context="$1"
@@ -557,44 +664,30 @@ run_local_simulation() {
       APP_AWX_COLLECTION_KEY=synthetic-awx-collection-value \
       APP_ANSIBLE_API_KEY=synthetic-ansible-api-value \
       APP_ANSIBLE_COLLECTION_KEY=synthetic-ansible-collection-value \
-      "$rx_bin" secrets doctor
-    env -i \
-      PATH="$PATH" \
-      HOME="${HOME:-/tmp}" \
-      REXO_AUTOMATION_CONTEXT="$context" \
-      REXO_AUTOMATION_JOB_ID=1234 \
-      REXO_AUTOMATION_RUN_NUMBER=7 \
-      REXO_AUTOMATION_JOB_NAME="Rexo Integration Test" \
-      REXO_AUTOMATION_WORKFLOW_NAME="Rexo Integration Workflow" \
-      REXO_AUTOMATION_ACTOR=integration-test-user \
-      REXO_TEST_AWX_INDIVIDUAL_KEY=synthetic-awx-individual-value \
-      REXO_TEST_ANSIBLE_INDIVIDUAL_KEY=synthetic-ansible-individual-value \
-      APP_AWX_API_KEY=synthetic-awx-api-value \
-      APP_AWX_COLLECTION_KEY=synthetic-awx-collection-value \
-      APP_ANSIBLE_API_KEY=synthetic-ansible-api-value \
-      APP_ANSIBLE_COLLECTION_KEY=synthetic-ansible-collection-value \
-      "$rx_bin" secrets preflight
-    env -i \
-      PATH="$PATH" \
-      HOME="${HOME:-/tmp}" \
-      REXO_AUTOMATION_CONTEXT="$context" \
-      REXO_AUTOMATION_JOB_ID=1234 \
-      REXO_AUTOMATION_RUN_NUMBER=7 \
-      REXO_AUTOMATION_JOB_NAME="Rexo Integration Test" \
-      REXO_AUTOMATION_WORKFLOW_NAME="Rexo Integration Workflow" \
-      REXO_AUTOMATION_ACTOR=integration-test-user \
-      REXO_TEST_AWX_INDIVIDUAL_KEY=synthetic-awx-individual-value \
-      REXO_TEST_ANSIBLE_INDIVIDUAL_KEY=synthetic-ansible-individual-value \
-      APP_AWX_API_KEY=synthetic-awx-api-value \
-      APP_AWX_COLLECTION_KEY=synthetic-awx-collection-value \
-      APP_ANSIBLE_API_KEY=synthetic-ansible-api-value \
-      APP_ANSIBLE_COLLECTION_KEY=synthetic-ansible-collection-value \
-      "$rx_bin" --json-file "artifacts/$context-result.json" test-automation
+      sh -eu -c '
+        "$1" secrets doctor
+        "$1" secrets preflight
+        "$1" --json-file "artifacts/$2-result.json" test-automation
+      ' sh "$rx_bin" "$context"
   )
 
-  jq '{Command, Success, ExitCode}' "$repository/artifacts/$context-result.json"
-  jq '{CiProvider, IsCi, CiBuildId, CiRunNumber, CiWorkflowName, CiActor, Branch, CommitSha, Success, ExitCode}' \
-    "$repository/artifacts/$context-result-manifest.json"
+  result="$repository/artifacts/$context-result.json"
+  manifest="$repository/artifacts/$context-result-manifest.json"
+  expected_ci=false
+  [ "$context" != awx ] || expected_ci=true
+  jq -e '.Command == "test-automation" and .Success == true and .ExitCode == 0' "$result"
+  jq -e --arg provider "$context" --argjson is_ci "$expected_ci" \
+    --arg commit "$(git -C "$repository" rev-parse HEAD)" \
+    '.CiProvider == $provider and .IsCi == $is_ci and .CiBuildId == "1234"
+     and .CiRunNumber == "7" and .CiWorkflowName == "Rexo Integration Workflow"
+     and .CiActor == "integration-test-user" and .CommitSha == $commit and .Success == true' \
+    "$manifest"
+  jq '{Command, Success, ExitCode}' "$result"
+  jq '{CiProvider, IsCi, CiBuildId, CiRunNumber, CiWorkflowName, CiActor, Branch, CommitSha, Success, ExitCode}' "$manifest"
+  if grep -qE 'synthetic-(awx|ansible)-(individual|api|collection)-value' "$result" "$manifest"; then
+    printf '%s\n' 'FAIL: A synthetic credential appeared in the structured output.' >&2
+    return 1
+  fi
 }
 
 run_local_simulation awx
@@ -608,60 +701,183 @@ run metadata and the Git branch/commit from the temporary repository. The shell 
 only its pass/fail message, never a credential. The JSON files are
 `artifacts/awx-result.json` and `artifacts/ansible-result.json`; their sidecars are
 `artifacts/awx-result-manifest.json` and `artifacts/ansible-result-manifest.json`. The trap
-removes the entire temporary fixture and its outputs.
+removes the entire temporary fixture and its outputs unless `KEEP_FIXTURE=1` was supplied.
+If retained, copy only `.rexo/rexo.yaml` and `verify.sh` into a dedicated test project/checkout
+for live verification (do not commit result files). Remove the retained temporary directory
+when finished. The clean `env -i` simulation assumes `rx` and its runtime are reachable using
+the retained `PATH` and `HOME`; if your installation requires an additional non-sensitive runtime
+setting such as `DOTNET_ROOT`, explicitly allowlist it rather than inheriting the whole environment.
 
 This synthetic local simulation checks Rexo's process-environment contract, schema/config loading,
 route selection, secret mapping, child execution, structured results, and manifests. It does not
 prove that an AWX controller or Ansible installation supplies the same variables.
 
-### Run the fixture under Ansible or AWX
+### Live standalone Ansible test
 
-Keep the same checkout and fixture. For standalone Ansible, execute the command on the host that
-has the checkout and `rx`; pass the Ansible-specific synthetic values in task `environment`:
+Retain the local fixture as described above, or recreate its two files in a dedicated Git
+checkout on the host that runs `rx`. Use the absolute checkout path as `rexo_repository`.
+Save the following playbook as `verify-ansible.yml` (the values are deliberately synthetic):
 
 ```yaml
-- name: Verify the fixture through standalone Ansible
-  ansible.builtin.command:
-    argv:
-      - rx
-      - --json-file
-      - artifacts/ansible-result.json
-      - test-automation
-    chdir: "{{ rexo_repository }}"
-  environment:
-    REXO_AUTOMATION_CONTEXT: ansible
-    REXO_AUTOMATION_JOB_ID: "{{ ansible_run_id | default('standalone-test') }}"
-    REXO_AUTOMATION_JOB_NAME: Rexo Integration Test
-    REXO_TEST_ANSIBLE_INDIVIDUAL_KEY: "{{ synthetic_ansible_individual_key }}"
-    APP_ANSIBLE_API_KEY: "{{ synthetic_ansible_api_key }}"
-    APP_ANSIBLE_COLLECTION_KEY: "{{ synthetic_ansible_collection_key }}"
-  register: rexo_result
-  changed_when: false
-  when: not ansible_check_mode
+---
+- name: Verify Rexo through standalone Ansible
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Execute synthetic verification
+      ansible.builtin.command:
+        argv: [rx, --json-file, artifacts/ansible-live.json, test-automation]
+        chdir: "{{ rexo_repository }}"
+      environment:
+        REXO_AUTOMATION_CONTEXT: ansible
+        REXO_AUTOMATION_JOB_ID: standalone-test
+        REXO_AUTOMATION_JOB_NAME: Rexo Integration Test
+        REXO_TEST_ANSIBLE_INDIVIDUAL_KEY: synthetic-ansible-individual-value
+        APP_ANSIBLE_API_KEY: synthetic-ansible-api-value
+        APP_ANSIBLE_COLLECTION_KEY: synthetic-ansible-collection-value
+      register: rexo_result
+      changed_when: false
+      when: not ansible_check_mode
 ```
 
-In AWX, use the same task and checkout inside the configured execution environment, set
-`REXO_AUTOMATION_CONTEXT: awx`, and provide the AWX-specific synthetic source variables through a
-dedicated test credential or other explicitly approved task environment. For execution on a
-remote managed host, install `rx` and the fixture there and deliberately pass only the values the
-task needs; a controller-side credential is not automatically forwarded to the remote host. For
-an AWX workflow, publish only allowlisted non-sensitive fields with `ansible.builtin.set_stats`;
-the JSON files and Rexo's generic CI stdout are not workflow artifacts.
+From a shell without named or generic CI markers, run:
 
-The command remains a normal Ansible command task: a nonzero Rexo result fails the task, and the
-check-mode guard skips execution. Use `--json-file` and inspect only the documented
-`CommandResult` and run-manifest fields. In playbooks that read and parse the full result file,
-`no_log: true` is applied to the `slurp` and parsing tasks so their registered content is not
-echoed into task logs. `no_log` reduces accidental log exposure but is not a security boundary;
-privileged local processes and external tools may still access environment values.
+```bash
+ansible-playbook -i localhost, verify-ansible.yml -e "rexo_repository=/absolute/path/to/fixture"
+```
 
-For live verification, use a dedicated non-production AWX job template and a dedicated synthetic
-credential. Record the AWX/Ansible version, operating system or execution-environment image, Rexo
-revision, execution location, provider identity, CI classification, selected route, result
-fields, and outcome. Report standalone Ansible, AWX execution-environment/local execution, remote
-managed-host execution, credential injection, and two-job workflow artifact propagation
-separately. Do not dump the process environment or extra variables, use production credentials,
-or claim unperformed tests succeeded.
+Inspect `artifacts/ansible-live.json` and `artifacts/ansible-live-manifest.json` in the fixture.
+Expect success, exit code zero, provider `ansible`, `IsCi: false`, job ID `standalone-test`, and
+the fixture Git commit. The verification script checks all three mapped synthetic credentials.
+
+### Live AWX credential and execution test
+
+1. Create a dedicated non-production AWX project containing the fixture configuration and
+   verification script. Install the Rexo build in the job's execution-environment image.
+2. Create a custom test credential type with three secret string fields named `individual_key`,
+   `api_key` and `collection_key` (see the earlier [credential example](#awx-credential-injection)).
+   Use the following Injector Configuration:
+
+   ```yaml
+   env:
+     REXO_TEST_AWX_INDIVIDUAL_KEY: "{{ individual_key }}"
+     APP_AWX_API_KEY: "{{ api_key }}"
+     APP_AWX_COLLECTION_KEY: "{{ collection_key }}"
+   ```
+
+   Create a credential of that type with values `synthetic-awx-individual-value`,
+   `synthetic-awx-api-value` and `synthetic-awx-collection-value`, respectively.
+3. Add the following playbook to the test project. Set `rexo_repository` to the checkout
+   directory inside the execution environment; if the playbook is at the fixture root,
+   `playbook_dir` is suitable.
+
+```yaml
+---
+- name: Verify Rexo through AWX
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    rexo_repository: "{{ playbook_dir }}"
+  tasks:
+    - name: Execute synthetic verification
+      ansible.builtin.command:
+        argv: [rx, --json-file, artifacts/awx-live.json, test-automation]
+        chdir: "{{ rexo_repository }}"
+      environment:
+        REXO_AUTOMATION_CONTEXT: awx
+        REXO_AUTOMATION_JOB_ID: "{{ awx_job_id | string }}"
+        REXO_AUTOMATION_JOB_NAME: "{{ awx_job_template_name | default('') }}"
+        REXO_AUTOMATION_WORKFLOW_NAME: "{{ awx_workflow_job_name | default('') }}"
+        REXO_AUTOMATION_ACTOR: "{{ awx_user_name | default('') }}"
+      register: rexo_result
+      changed_when: false
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: Read the run manifest
+      ansible.builtin.slurp:
+        src: "{{ rexo_repository }}/artifacts/awx-live-manifest.json"
+      register: rexo_manifest_file
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: Parse the manifest privately
+      ansible.builtin.set_fact:
+        rexo_manifest: "{{ rexo_manifest_file.content | b64decode | from_json }}"
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: Verify actual AWX metadata
+      ansible.builtin.assert:
+        that:
+          - rexo_manifest.CiProvider == 'awx'
+          - rexo_manifest.IsCi | bool
+          - rexo_manifest.CiBuildId | string == awx_job_id | string
+          - rexo_manifest.Success | bool
+          - rexo_result.rc == 0
+      when: not ansible_check_mode
+
+    - name: Publish selected synthetic test results
+      ansible.builtin.set_stats:
+        data:
+          rexo_verification_succeeded: true
+          rexo_automation_job_id: "{{ awx_job_id | string }}"
+        per_host: false
+        aggregate: false
+      when: not ansible_check_mode
+```
+
+4. Create a test job template using the project, playbook, execution environment and synthetic
+   credential. Launch it and verify that the command and metadata assertions succeed. This
+   demonstrates actual credential injection as well as the context bridge. The result files
+   are local to the execution environment and may disappear after job cleanup; use the safe
+   test assertions, not the availability of a local file after job completion, as evidence.
+
+For a negative test, attach a separate test credential with an incorrect synthetic value.
+The command must fail and the successful `set_stats` task must not run. Do not modify a production
+credential. For remote-host execution, use a remote-targeted play with the fixture and Rexo installed
+on that host; deliberately supply the three synthetic values to the task environment instead of
+assuming the controller's injected credential is automatically forwarded.
+
+### Live AWX workflow test
+
+Create a second test job template with the following playbook and connect it to the first job's
+success edge in an AWX workflow. The first job publishes only the two allowlisted fields above.
+
+```yaml
+---
+- name: Verify Rexo workflow artifact propagation
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Require the upstream verification result
+      ansible.builtin.assert:
+        that:
+          - rexo_verification_succeeded is defined
+          - rexo_verification_succeeded | bool
+          - rexo_automation_job_id is defined
+          - rexo_automation_job_id | string | length > 0
+```
+
+Launch the workflow and verify both jobs succeed. Do not pass the original credentials or full
+result files through workflow artifacts. For real operations, keep credential access attached to
+each authorized job independently.
+
+### Verification status and evidence
+
+The local synthetic AWX and Ansible simulations were performed using a Windows source-built CLI
+at revision `5084e7b` with an equivalent native Windows verification script. The POSIX fixture
+above and actual standalone Ansible, AWX execution-environment, remote-host, credential-injection
+and workflow tests have not been independently run. These examples describe the documented
+integration contract, not certified compatibility across all controller versions.
+
+For each live test, record the Rexo revision/version, AWX or Ansible version, OS or execution
+environment image, execution location, observed provider and CI classification, non-sensitive
+metadata, and outcome. Record the scenarios separately. Do not dump the process environment,
+extra variables, or real credentials. Keep or transfer only necessary non-sensitive test evidence.
 
 | Symptom | Check |
 | --- | --- |

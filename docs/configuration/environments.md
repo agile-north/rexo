@@ -79,7 +79,7 @@ bounded to 512 characters and 128 entries per environment.
 
 Source-branch precedence is `--source-branch`, the configured source-branch environment
 variable (default `REXO_SOURCE_BRANCH`), then CI metadata and local Git. GitHub Actions,
-Azure DevOps, GitLab CI, and Bitbucket Pipelines branch refs are normalized. Tags,
+Azure DevOps, GitLab CI, and Bitbucket Pipelines branch refs are normalized. AWX has no automatic trusted source-branch fallback; standalone Ansible retains local Git fallback when no CI provider takes precedence. Tags,
 detached `HEAD`, pull-request builds, and GitHub `workflow_run` do not automatically select
 an environment. An explicit `--environment` can still be used for a PR when appropriate.
 Set `environmentSelection.sourceBranch.fallback: none` to disable CI/local Git discovery;

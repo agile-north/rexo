@@ -251,10 +251,10 @@ CI variable emission alone does not render test reports or coverage in GitHub.
 
 Behavior notes:
 
-- `provider: auto` uses the detected CI provider.
+- `provider: auto` (including an omitted provider) uses the detected CI provider.
 - The schema accepts explicit values `auto`, `github-actions`, `azure-devops`, `teamcity`, and `generic`. GitLab CI and Bitbucket Pipelines are supported through auto-detection and use generic `KEY=VALUE` output.
-- An explicitly selected AWX context is CI and uses the existing generic `KEY=VALUE` output. This stdout is not an AWX workflow artifact; use Ansible `set_stats` to publish an explicit allowlist. Standalone Ansible is non-CI, so automatic emission is skipped.
-- When `provider: auto` is used outside CI, post-command CI emission is skipped.
+- An explicitly selected AWX context is CI and uses the existing generic `KEY=VALUE` output. This stdout is not an AWX workflow artifact; use Ansible `set_stats` to publish an explicit allowlist. Standalone Ansible is non-CI, so automatic emission is skipped. See the [integration guide](../integrations/ansible.md#structured-results-and-awx-workflows) for structured JSON and workflow examples.
+- When `provider: auto` or an omitted provider is used outside CI, post-command CI emission is skipped.
 - A non-`auto` provider can be forced locally for testing.
 - When GitHub file output is configured but the target environment variable is missing, Rexo falls back to stdout and warns.
 - GitHub `env` variables are available to later steps in the same job, not automatically to

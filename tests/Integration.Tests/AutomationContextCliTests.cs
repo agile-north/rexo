@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Rexo.Cli;
+using Rexo.Core.Models;
 
 [Collection("IntegrationSequential")]
 public sealed class AutomationContextCliTests
@@ -40,6 +41,7 @@ public sealed class AutomationContextCliTests
         "REXO_AUTOMATION_JOB_URL",
         "APP_API_KEY",
         "APP_INDIVIDUAL_KEY",
+        "APP_INDIVIDUAL_DOTENV_SECRET",
         "REXO_TEST_ITEM_AWX",
         "REXO_TEST_ITEM_ANSIBLE",
         "REXO_TEST_RUNTIME_AWX_RUNTIME_KEY",
@@ -56,7 +58,6 @@ public sealed class AutomationContextCliTests
         "REXO_TEST_FALLBACK_LOCAL_MISSING",
         "REXO_TEST_FALLBACK_ANSIBLE_API_KEY",
         "REXO_TEST_FALLBACK_ANSIBLE_MISSING",
-        "APP_API_KEY",
         "APP_OPTIONAL_TOKEN",
         "REXO_FILE_ONLY_UNRELATED",
         "APP_REGION",
@@ -381,6 +382,21 @@ public sealed class AutomationContextCliTests
             using var manifest = JsonDocument.Parse(manifestJson);
 
             Assert.False(result.RootElement.GetProperty("Success").GetBoolean());
+            Assert.Equal(9, result.RootElement.GetProperty("ExitCode").GetInt32());
+            Assert.Equal(
+                ErrorCodes.SecretResolutionFailed,
+                result.RootElement.GetProperty("Outputs").GetProperty("errorCode").GetString());
+            var structuredError = Assert.Single(
+                result.RootElement.GetProperty("StructuredErrors").EnumerateArray());
+            Assert.Equal(ErrorCodes.SecretResolutionFailed, structuredError.GetProperty("Code").GetString());
+            Assert.Equal(
+                "secrets.items.individualFromDotEnv",
+                structuredError.GetProperty("Source").GetString());
+            Assert.Contains(
+                "individualFromDotEnv",
+                structuredError.GetProperty("Message").GetString() ?? string.Empty,
+                StringComparison.Ordinal);
+            Assert.Equal(0, result.RootElement.GetProperty("Steps").GetArrayLength());
             Assert.Null(manifest.RootElement.GetProperty("CiProvider").GetString());
             Assert.False(manifest.RootElement.GetProperty("IsCi").GetBoolean());
             foreach (var value in new[]

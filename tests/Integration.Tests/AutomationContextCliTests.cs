@@ -172,7 +172,7 @@ public sealed class AutomationContextCliTests
             Assert.False(manifest.RootElement.GetProperty("Success").GetBoolean());
             Assert.Equal("awx", manifest.RootElement.GetProperty("CiProvider").GetString());
             Assert.Contains("MISSING", resultJson, StringComparison.Ordinal);
-            var consoleOutput = stdout.ToString() + stderr.ToString();
+            var consoleOutput = $"{stdout}{stderr}";
             foreach (var secret in SyntheticCredentialValues)
             {
                 Assert.DoesNotContain(secret, consoleOutput, StringComparison.Ordinal);

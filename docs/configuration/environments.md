@@ -144,7 +144,17 @@ commands:
     requiredSecrets: [DATABASE_PASSWORD, API_KEY]
 ```
 
-Environment collections are only activated for commands with `usesEnvironment: true`. Environment-independent commands do not retrieve deployment credentials. A same-name environment collection replaces the repository collection instead of merging provider routes or selectors. Explicit `secrets.items` entries remain the highest-precedence override.
+Environment collections are only activated for commands with `usesEnvironment: true`.
+Environment-independent commands do not retrieve environment-specific collection credentials.
+A same-name environment collection replaces the repository collection instead of merging
+provider routes or selectors. Explicit `secrets.items` entries remain the highest-precedence
+override.
+
+You can use `provider: auto` instead of `provider: env` in the production collection
+above without changing its filters, logical names or command requirements. Automatic
+secret provider selection uses the execution runtime; it does not select or activate
+the production environment. Existing environment-selection precedence and command
+opt-in rules still apply. See [automatic collection routing](secret-collections.md#automatic-routing).
 
 Collection prefix/include filters control only which values Rexo imports; they do not sanitize the process environment or prevent child processes from inheriting unrelated ambient variables. Treat provider permissions as the authorization boundary, and use non-environment-backed providers when source credentials must not be inherited by child processes.
 

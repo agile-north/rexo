@@ -838,11 +838,11 @@
       "properties": {
         "provider": {
           "type": "string",
-          "description": "Default secret provider type (for example env, 1password, exec)."
+          "description": "Default provider type, or opt-in auto for runtime-backed selection; defaults to env."
         },
         "providerChain": {
           "type": "array",
-          "description": "Ordered provider candidates evaluated at runtime until one resolves the secret.",
+          "description": "Ordered provider candidates; auto selects an eligible runtime-backed provider at its position in the chain.",
           "items": {
             "$ref": "#/$defs/secretProviderRouteConfig"
           }
@@ -871,7 +871,8 @@
       "properties": {
         "type": {
           "type": "string",
-          "description": "Provider type implementation key."
+          "not": { "pattern": "^[aA][uU][tT][oO]$" },
+          "description": "Concrete provider implementation key. Use provider: auto on an item, collection, or route instead of type: auto."
         },
         "auth": {
           "type": "object",
@@ -901,7 +902,7 @@
         },
         "provider": {
           "type": "string",
-          "description": "Inline provider type override."
+          "description": "Inline provider type, or auto for runtime-backed selection."
         },
         "selector": {
           "type": "string",
@@ -929,7 +930,7 @@
       "not": { "required": ["provider", "providerRef"] },
       "properties": {
         "providerRef": { "type": "string" },
-        "provider": { "type": "string" },
+        "provider": { "type": "string", "description": "Inline provider type or auto; automatic collections require a prefix or non-empty include." },
         "selector": { "type": "string" },
         "runtime": {
           "type": "string",
@@ -959,11 +960,11 @@
         },
         "provider": {
           "type": "string",
-          "description": "Inline provider type override."
+          "description": "Inline provider type, or auto for runtime-backed selection."
         },
         "providerChain": {
           "type": "array",
-          "description": "Ordered provider candidates evaluated at runtime until one resolves the secret.",
+          "description": "Ordered provider candidates; auto selects an eligible runtime-backed provider at its position in the chain.",
           "items": {
             "$ref": "#/$defs/secretProviderRouteConfig"
           }
@@ -1034,11 +1035,12 @@
       ],
       "properties": {
         "providerRef": { "type": "string" },
-        "provider": { "type": "string" },
+        "provider": { "type": "string", "description": "Inline provider type or auto. Automatic collections require a prefix or non-empty include; default is the effective provider or env." },
         "providerChain": {
           "type": "array",
           "minItems": 1,
-          "items": { "$ref": "#/$defs/secretCollectionRouteConfig" }
+          "items": { "$ref": "#/$defs/secretCollectionRouteConfig" },
+          "description": "Ordered runtime-aware collection routes; auto selects an eligible environment-backed provider at its position."
         },
         "selector": { "type": "string", "minLength": 1 },
         "prefix": { "type": "string", "minLength": 1 },

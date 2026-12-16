@@ -93,9 +93,10 @@ locked (or fails in strict-lock mode). `rx doctor` reports the CLI/config schema
 whether a local policy and policy lockfile are present.
 `rx check` validates configured artifact source paths and provider availability, including automatic
 version-provider detection and direct environment-backed version inputs, without printing values.
+It also validates automatic collection configuration without retrieving secret values.
 It does not resolve configured secret providers or contact artifact registries. Credential preflight
 reports direct process/environment-file presence only; warnings may not account for provider-backed
-secrets. Use `rx plan --push` when the configured lifecycle provides it to inspect policy and
+secrets. Use `rx secrets doctor` or `rx secrets preflight` for active provider resolution. Use `rx plan --push` when the configured lifecycle provides it to inspect policy and
 credential eligibility without publishing.
 
 ## CLI workflow and safety
@@ -504,8 +505,8 @@ Detailed reference for each config section:
 - [Commands](commands.md) — Define command workflows with options, args, and steps
 - [Versioning](versioning.md) — Configure version providers and auto-detection
 - [Artifacts](../artifacts/README.md) — Configure artifact build/tag/push workflows
-- [Secrets](secrets.md) — Configure first-class secret providers and named secret items
-- [Secret collections](secret-collections.md) — Bulk imports, required and optional members, and provider chains
+- [Secrets](secrets.md) — Individual secrets, provider chains, and automatic runtime-backed routing
+- [Secret collections](secret-collections.md) — Bulk imports, required and optional members, filtering, atomic fallback, provider capabilities and chains
 - [Runtime](runtime.md) — Run-step environment controls, output paths, push policy and command defaults
 - [Template Variables](templates.md) — Use dynamic variables in step commands
 - [Execution environments](environments.md) — Selection, overlays and local promotion

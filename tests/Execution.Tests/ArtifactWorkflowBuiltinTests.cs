@@ -139,8 +139,10 @@ public sealed class ArtifactWorkflowBuiltinTests
         }
     }
 
-    [Fact]
-    public async Task PlanWithPushUsesMappedSecretEnvironmentForNuGetCredentials()
+    [Theory]
+    [InlineData("env")]
+    [InlineData("auto")]
+    public async Task PlanWithPushUsesMappedSecretEnvironmentForNuGetCredentials(string provider)
     {
         var envName = $"REXO_PLAN_SECRET_{Guid.NewGuid():N}";
         var original = Environment.GetEnvironmentVariable(envName);
@@ -171,7 +173,7 @@ public sealed class ArtifactWorkflowBuiltinTests
             {
                 Secrets = new RepoSecretsConfig
                 {
-                    Defaults = new RepoSecretDefaultsConfig { Provider = "env", Required = true },
+                    Defaults = new RepoSecretDefaultsConfig { Provider = provider, Required = true },
                     Items = new Dictionary<string, RepoSecretConfig>(StringComparer.OrdinalIgnoreCase)
                     {
                         ["nugetApiKey"] = new RepoSecretConfig
@@ -231,8 +233,9 @@ public sealed class ArtifactWorkflowBuiltinTests
         }
         finally
         {
-                Directory.Delete(repositoryRoot, true);
-            }
+            Environment.SetEnvironmentVariable(envName, original);
+            Directory.Delete(repositoryRoot, true);
+        }
     }
     private static DefaultCommandExecutor CreateExecutor(params IArtifactProvider[] providers)
     {

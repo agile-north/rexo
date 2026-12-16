@@ -19,7 +19,8 @@ single config file and run identically locally and in CI.
 
 - **CLI reference and command resolution**: https://github.com/agile-north/rexo/blob/release/next/docs/cli.md
 - **Full configuration reference**: https://github.com/agile-north/rexo/blob/release/next/docs/configuration/README.md
-- **Secret collections**: https://github.com/agile-north/rexo/blob/main/docs/configuration/secret-collections.md
+- **Individual secrets and automatic routing**: https://github.com/agile-north/rexo/blob/release/next/docs/configuration/secrets.md
+- **Secret collections**: https://github.com/agile-north/rexo/blob/release/next/docs/configuration/secret-collections.md
 - **Rexo schema** (all valid config fields with types): https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
 - **Policy schema** (all valid policy fields with types): https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/policy.schema.json
 - **Architecture overview**: https://github.com/agile-north/rexo/blob/release/next/docs/ARCHITECTURE.md
@@ -99,6 +100,7 @@ Each step uses exactly one of:
 | `{{args.<name>}}` | CLI positional argument mapped to its declared name |
 | `{{options.<name>}}` | CLI option flag |
 | `{{env.<VAR>}}` | Environment variable |
+| `{{secrets.<name>}}` | Template-exposed individual secret or collection member |
 | `{{version.semVer}}` | Resolved semantic version |
 | `{{steps.<id>.outputs.<key>}}` | Output from a completed step |
 
@@ -227,62 +229,23 @@ receipt and files, and apply all publication gates. See the [provider capability
 `rx check` does not build, publish, deploy, or resolve secret values. Use `rx secrets preflight`
 when you need to verify that required secret providers can currently resolve their values.
 
-### Secret collections
+## Secrets and automatic routing
 
-Use `secrets.collections` for bulk provider imports; use `secrets.items` for per-item selectors, aliases and cache policies. Both share the flat logical namespace.
-
-`auto` is an opt-in runtime-backed routing directive; the default remains `env`. It can
-be inherited by both items and collections:
+Use `secrets.items` for per-item selectors, aliases and cache policies; use
+`secrets.collections` for bulk imports. Both share a flat logical namespace.
+`auto` is an opt-in routing directive for items, collections and their explicit or
+inherited provider chains; the default remains `env`.
 
 ```yaml
 secrets:
   defaults:
     provider: auto
+  items:
+    publishingKey:
+      env: NUGET_API_KEY
+      mapToEnv: NUGET_API_KEY
   collections:
     application:
-      prefix: APP_
-      stripPrefix: true
-      mapToEnv: true
-```
-
-An explicit chain can use automatic routing after an external provider:
-
-```yaml
-providerChain:
-  - provider: 1password
-    selector: "<environment-id>"
-    runtime: local
-    include:
-      - API_KEY
-      - DATABASE_PASSWORD
-  - provider: auto
-    prefix: APP_
-    stripPrefix: true
-    include:
-      - APP_API_KEY
-      - APP_DATABASE_PASSWORD
-```
-
-These are fragments, not complete configuration files. Automatic collections require a
-prefix or non-empty include and fallback is atomic. `fallbackToEnvironment: false` disables
-only the implicit individual environment fallback, not an explicitly configured `auto`
-route. External stores require explicit configuration; runtime detection is not
-authorization and does not select deployment environments. Do not invent configuration
-fields or use `type: auto` in named providers.
-
-In heterogeneous provider chains, configure external authentication and settings on the
-named provider or its explicit route. Automatic routing does not forward unrelated
-provider settings or authentication to environment-backed retrieval. Selected `op://`
-values use isolated implicit 1Password resolution; a failed selected process reference
-does not fall through to a file value or get retried by an equivalent implicit fallback.
-Configure both candidates to produce equivalent logical members when predictable atomic
-fallback is required.
-
-```yaml
-secrets:
-  collections:
-    application:
-      provider: env
       prefix: APP_
       stripPrefix: true
       mapToEnv: true
@@ -293,8 +256,67 @@ commands:
       - run: ./deploy.sh
 ```
 
-This fragment maps source `APP_API_KEY` to logical/runtime `API_KEY`. Mapping and template exposure (`exposeInTemplates: true`) independently default to false. Requiredness follows `secrets.defaults.required` (otherwise true). Env-backed collections require `prefix` or `include`. Provider-chain fallback is atomic; explicit items override collections, then active environment collections override repository collections. Prefer explicit includes for predictable candidate completeness; ambiguous collections may satisfy command requirements collectively. Do not assume a stripped prefix establishes exclusive ownership. Use `rx secrets doctor` and `rx secrets preflight` for active diagnostics, not passive inspection.
+This fragment maps source `APP_API_KEY` to logical/runtime `API_KEY`. The automatic
+route prefers `github-actions`, `azure-devops` or `gitlab-ci` in those detected
+runtimes, otherwise `env`. CI jobs must explicitly supply the selected environment
+variables. Runtime detection is not authorization and does not select deployment
+environments. Individual automatic routes use route `env`, route `selector`,
+item `env`, item `selector`, then logical name, in that order.
 
-For 1Password use `provider: 1password` and `selector: "<environment-id>"` with CLI 2.43.0 or later. Local authenticated retrieval and the response shape were live-verified. Service-account and Connect modes, non-concealed values, actual multiline/leading/trailing whitespace, and direct template rendering remain separately unverified.
+For a collection with explicit local preference and automatic fallback:
 
-See the [canonical collection reference](https://github.com/agile-north/rexo/blob/main/docs/configuration/secret-collections.md) for supported providers, complete configuration options, consumer examples, execution scope and security. Do not invent collection fields or assume single-secret provider support implies collection support.
+```yaml
+secrets:
+  collections:
+    application:
+      providerChain:
+        - provider: 1password
+          selector: "<environment-id>"
+          runtime: local
+          include: [API_KEY, DATABASE_PASSWORD]
+        - provider: auto
+          prefix: APP_
+          stripPrefix: true
+          include: [APP_API_KEY, APP_DATABASE_PASSWORD]
+      mapToEnv: true
+```
+
+These are configuration fragments. For complete files include the required schema
+metadata and repository name. Collection rules:
+
+- Environment-backed routes, including `auto`, require a prefix or non-empty include.
+- Collection mapping and template exposure independently default to false;
+  requiredness inherits `secrets.defaults.required` (otherwise true).
+- Fallback is atomic: never combine incomplete candidates. Configure equivalent
+  logical membership for predictable fallback.
+- Explicit items override active environment collections, which override repository
+  collections. A same-name environment collection replaces its repository definition.
+  Use `usesEnvironment: true` for environment-specific activation. Ambiguous
+  collections may collectively satisfy command requirements; a stripped prefix
+  does not establish exclusive ownership.
+- `stopOnFirstError` stops after a failed applicable authored route.
+  `fallbackToEnvironment: false` disables only the implicit individual fallback,
+  not an explicit `env` or `auto` route. Collections have no implicit env fallback.
+
+External stores require explicit provider selection; do not use `type: auto`
+in named provider definitions. Configure external authentication on the named
+provider and provider-specific settings on that named provider or the explicit
+collection route. Automatic retrieval does not forward unrelated settings or auth;
+do not configure remote modes on automatic routes. Selected environment `op://`
+references use the existing implicit 1Password mechanism, with isolated settings
+for automatic individual resolution. A failed selected process reference does
+not fall through to a file or get retried by an equivalent implicit fallback.
+
+For Developer Environments use `provider: 1password`, an Environment ID as
+`selector` and CLI 2.43.0 or later. Local authenticated retrieval and the response
+shape were live-verified; service-account and Connect modes, non-concealed values,
+actual multiline/leading/trailing whitespace and direct template rendering remain
+separately unverified.
+
+Use `rx config explain` for authored routing, `rx check` for passive validation
+and `rx secrets doctor` / `rx secrets preflight` for active resolution. The
+preferred automatic provider in diagnostics is not necessarily the actual
+resolved provider/source. Do not print secret values or assume filters isolate
+the ambient environment. See the canonical [secrets](https://github.com/agile-north/rexo/blob/release/next/docs/configuration/secrets.md)
+and [collection](https://github.com/agile-north/rexo/blob/release/next/docs/configuration/secret-collections.md)
+references for full configuration and capability details.

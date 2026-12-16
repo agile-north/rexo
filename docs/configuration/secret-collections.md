@@ -47,7 +47,16 @@ Remove-Item Env:REXO_DEMO_SOURCE_APP_API_KEY
 
 The source name `REXO_DEMO_SOURCE_APP_API_KEY` becomes `APP_API_KEY` after prefix removal. Only the logical name is used by the command. This is a synthetic example; do not commit credentials to repository configuration.
 
-For existing 1Password users, the same command and script can consume a Developer Environment containing `APP_API_KEY` instead. Change only the collection provider and selector (remove the source prefix and prefix stripping).
+To try automatic routing, change `provider: env` to `provider: auto` and repeat the
+same commands with the synthetic source variable set. Locally the selected provider
+is `env`. In GitHub Actions, Azure DevOps or GitLab CI, the preferred provider is
+the matching environment-backed CI provider. The same logical member and script
+are used in either case; the CI job must supply the source variable.
+
+For existing 1Password users, the same command and script can consume a Developer
+Environment containing `APP_API_KEY` instead. Change the provider to `1password`,
+set the Environment ID as `selector` and remove the source prefix and prefix stripping.
+See [1Password Developer Environments](#1password-developer-environments).
 
 ## Configuration reference
 
@@ -55,9 +64,9 @@ Collections can be declared under repository or policy `secrets.collections`, or
 
 | Property | Type | Default | Purpose |
 | --- | --- | --- | --- |
-| `provider` | string | Inherited provider selection | Inline provider type. |
+| `provider` | string | Inherited provider selection | Inline provider type or opt-in `auto` routing. |
 | `providerRef` | string | Unset | Reference to `secrets.providers.<name>`; reuse named provider settings and authentication. |
-| `providerChain` | array of routes | Inherited default chain, if any | Ordered runtime-aware candidates. |
+| `providerChain` | array of routes | Inherited default chain, if any | Ordered runtime-aware candidates; may include `provider: auto`. |
 | `selector` | string | Unset | Provider-specific collection identifier; required for 1Password. |
 | `prefix` | string | Unset | Select source names beginning with this prefix. |
 | `stripPrefix` | boolean | `false` | Remove the matching prefix from selected logical names; requires a prefix. |
@@ -71,7 +80,7 @@ Collections can be declared under repository or policy `secrets.collections`, or
 
 Specify at most one of `provider`, `providerRef` and `providerChain`. If none is specified, Rexo uses the applicable `secrets.defaults.providerChain`, then `secrets.defaults.provider`, then `env`. The collection does not inherit individual-secret selectors from the default chain. Individual-secret `cache`, `mapToEnvs`, `env` and `fallbackToEnvironment` are not collection properties. Collection results are execution-scoped snapshots, not individual cache entries.
 
-Each `providerChain` route requires exactly one of `provider` and `providerRef`. Routes support `selector`, `runtime`, `prefix`, `stripPrefix`, `include`, `exclude` and `settings` overrides. Runtime values are `any` (default), `local`, `ci`, `unknown`, `github-actions`, `azure-devops`, `gitlab-ci` and `bitbucket-pipelines`. Runtime selectors do not imply the existence of a matching secret provider. Settings merge from named provider to collection to route; route filters replace their collection counterparts, including an explicit `stripPrefix: false`.
+Each `providerChain` route requires exactly one of `provider` and `providerRef`. Routes support `selector`, `runtime`, `prefix`, `stripPrefix`, `include`, `exclude` and `settings` overrides. Runtime values are `any` (default), `local`, `ci`, `unknown`, `github-actions`, `azure-devops`, `gitlab-ci` and `bitbucket-pipelines`. Runtime selectors do not imply the existence of a matching secret provider. For explicit providers, settings merge from named provider to collection to route. Automatic routes have separate [settings rules](#automatic-routing). Route filters replace their collection counterparts, including an explicit `stripPrefix: false`.
 
 ## Provider capabilities
 
@@ -118,15 +127,24 @@ not a sufficient import boundary.
 | GitLab CI | `gitlab-ci` |
 | Local, Bitbucket Pipelines, other or unknown CI | `env` |
 
-If the preferred provider is unavailable or cannot resolve collections, `auto` selects
-`env`. The CI collection providers and `env` use the existing environment collection
-implementation, including repository environment files; they are not remote store
-discovery. Automatic routing never infers 1Password, GitLab API/Vault, or `exec`
-configuration. Runtime identity is not authorization and does not select a deployment
-environment. Environment-specific collections still require normal activation.
+If the preferred provider is unavailable or lacks collection capability, `auto` selects
+`env` before retrieval. The built-in CI collection providers and `env` use the same
+environment collection implementation, including repository environment files.
+An incomplete automatic environment candidate is therefore not retried against the
+same source just under a different provider name. The next distinct authored route
+may be attempted according to the existing fallback policy. No secret retrieval is
+performed merely to detect a runtime.
 
-For example, this fragment tries a local Developer Environment before the automatic
-route. It does not import any partial result from the first route:
+Automatic routing never infers 1Password, GitLab API/Vault, or `exec` configuration.
+Explicitly selected environment values containing `op://` references still use the
+existing implicit 1Password resolution mechanism. Runtime identity is not authorization
+and does not select a deployment environment. Environment-specific collections still
+require normal activation.
+
+#### Explicit preference with automatic fallback
+
+This fragment tries a local Developer Environment before the automatic route.
+Each candidate independently supplies the same required logical members:
 
 ```yaml
 secrets:
@@ -136,61 +154,59 @@ secrets:
         - provider: 1password
           selector: "<environment-id>"
           runtime: local
+          include: [API_KEY, DATABASE_PASSWORD]
+
         - provider: auto
           prefix: APP_
           stripPrefix: true
           include: [APP_API_KEY, APP_DATABASE_PASSWORD]
-      mapToEnv: true
-```
-
-Route-specific filters replace collection filters, including `stripPrefix: false`;
-the automatic route uses those filters rather than any external collection selector.
-For heterogeneous chains, configure external-provider authentication and settings on the
-named provider or on that explicit route. Collection-level settings are shared with
-explicit providers, but automatic routing does not forward unrelated external-provider
-settings or authentication to its environment-backed provider. Automatic routes accept
-`mode: env`; a route explicitly requesting GitLab API or Vault mode is invalid. If shared
-settings are intended for an external provider in the chain, keep the automatic route
-free of those settings.
-
-Fallback remains atomic and `stopOnFirstError` applies to authored routes. Explicit
-providers without collection support still fail validation. Command-required member
-ownership, exclusions, and active-environment precedence follow the same rules as other
-collection routes. For predictable atomic fallback, make both candidates independently
-produce the same required logical members. An unrestricted external collection does not
-guarantee equivalent membership to a filtered environment-backed fallback. For example,
-this fragment imports `API_KEY` and `DATABASE_PASSWORD` from either candidate:
-
-```yaml
-secrets:
-  collections:
-    application:
-      providerChain:
-        - provider: 1password
-          selector: "<environment-id>"
-          runtime: local
-          include:
-            - API_KEY
-            - DATABASE_PASSWORD
-
-        - provider: auto
-          prefix: APP_
-          stripPrefix: true
-          include:
-            - APP_API_KEY
-            - APP_DATABASE_PASSWORD
 
       mapToEnv: true
 ```
 
-The 1Password route's members already have the logical names `API_KEY` and
-`DATABASE_PASSWORD`; stripping `APP_` from the automatic route's source names produces
-those same logical names.
+The local route already uses logical names `API_KEY` and `DATABASE_PASSWORD`.
+The automatic route removes `APP_` from its source names to produce the same
+logical members. The local route is skipped in CI. A successful local candidate
+prevents the automatic route from running; an incomplete local candidate is
+discarded before fallback. An unrestricted external collection does not inherently
+guarantee equivalent logical membership.
+
+Route-specific filters replace the collection's filters, including an explicit
+`stripPrefix: false`. Automatic routes use these filters instead of external
+collection selectors. `stopOnFirstError` applies to the authored route order;
+invalid configuration, unsupported explicit collection capabilities, unsafe
+mappings and cancellation are not recoverable fallback cases. Required-member
+ownership and active-environment precedence are unchanged.
+
+#### Settings and authentication
+
+For heterogeneous chains, prefer named providers for external authentication
+and named-provider or explicit collection-route settings for provider-specific
+options. Explicit collection routes retain the existing named-provider,
+collection and route settings merge order.
+
+Automatic environment retrieval does not forward provider-specific settings or
+authentication. In particular:
+
+- Shared collection settings remain available to explicit candidates, but are
+  not forwarded to an automatic route in a chain.
+- For an explicit `provider: auto` collection, or a chain entry with
+  `provider: auto`, omit provider-specific settings. An explicitly supplied
+  non-empty `mode` other than `env` is invalid (including `api` and `vault`).
+  `mode: env` is accepted but does not activate any special provider mode.
+- An inherited automatic default does not use shared external-provider settings.
+- To retrieve from a remote store, explicitly select its supported provider and
+  configure its authentication and selector.
+
+For example, an explicit `exec` route may use shared collection settings such as
+`command` and `valuePath` without those settings being passed to its subsequent
+automatic fallback. Prefer moving such options to the explicit route when possible.
 
 Use `rx config explain secrets.collections.application` to inspect authored configuration,
 and `rx secrets doctor` or `rx secrets preflight` for active resolution. Diagnostics show
-the automatic route, runtime and preferred concrete provider; a successful result also
-identifies its actual provider and source. If validation reports missing filters, add a
+the applicable automatic directive, runtime and preferred concrete provider, even if
+an earlier explicit route succeeds. A successful result identifies its actual provider
+and source. Do not interpret the preferred provider as proof of retrieval. If validation reports missing filters, add a
 prefix or include list. If members are missing, check source names, exclusions and
 runtime-specific exposure. Filters limit imported logical secrets; they do not sanitize
 the ambient environment inherited by child processes.
@@ -262,7 +278,9 @@ This example assumes the Vault CLI is installed and authenticated and that the s
 
 ### CI and local provider chains
 
-Use one logical collection for local development and CI without duplicating consumers:
+Use one logical collection for local development and CI without duplicating consumers.
+This example deliberately uses an explicit `env` route restricted to CI. For an
+automatic route that can also fall back locally, see [automatic routing](#automatic-routing):
 
 ```yaml
 secrets:
@@ -289,7 +307,11 @@ For GitHub Actions, explicitly map the repository or environment secrets into th
   run: rx publish
 ```
 
-For Azure Pipelines and GitLab CI, likewise expose the selected variables to the process. The `env` route above works across CI providers. Do not pass secret values as command-line arguments.
+For Azure Pipelines and GitLab CI, likewise expose the selected variables to the process.
+The `env` route above works across CI providers. It may be replaced with `provider: auto`
+while retaining `runtime: ci` if runtime-specific provider attribution is desired.
+Neither route enumerates the CI platform's remote credentials. Do not pass secret
+values as command-line arguments.
 
 ## Filtering and logical names
 
@@ -311,7 +333,7 @@ For runtime mappings, use portable names beginning with a letter or underscore a
 
 A required collection is resolved in preflight; an optional collection may be activated by required consumers, runtime mapping, template exposure, active diagnostics or on-demand resolution. A required consumer still fails if its logical secret cannot be resolved. Every effective included member must be present for a candidate to be complete, even if the final logical member is overridden by an individual item.
 
-Candidates are tried in declared order, skipping routes that do not match the current runtime. An incomplete candidate may fall back to the next applicable route unless `stopOnFirstError` is enabled. Rexo never merges members from multiple candidates of the same collection. Invalid configuration, unsupported capabilities, unsafe mappings and cancellation are not recoverable fallback cases. There is no implicit ambient environment fallback for collections; declare the appropriate env route.
+Candidates are tried in declared order, skipping routes that do not match the current runtime. An incomplete candidate may fall back to the next applicable route unless `stopOnFirstError` is enabled. Rexo never merges members from multiple candidates of the same collection. Invalid configuration, unsupported capabilities, unsafe mappings and cancellation are not recoverable fallback cases. There is no implicit ambient environment fallback for collections; declare an appropriate `env` or `auto` route (or inherit one through defaults).
 
 Command-required members participate in candidate completeness when ownership is established. Explicit inclusion and unstripped prefix rules establish claims; prefix-stripped collections can be potential owners. Applicable routes and exclusions are considered in the active collection scope. A uniquely established owner, or a sole potential owner when no known owner exists, must satisfy its outstanding command-required members. Independent or ambiguous collections can collectively satisfy required names through discovery; final logical registry validation is authoritative. An unrestricted remote collection does not automatically own every required name. Use explicit includes for predictable completeness.
 
@@ -410,6 +432,8 @@ rx secrets preflight
 | Missing included or required member | Source names, case, prefix stripping, exclusions, current runtime and active environment; use logical names in `requiredSecrets`. |
 | No usable members | Confirm that the source is non-empty and at least one member survives filtering. |
 | Unsupported collection provider | Use a supported provider/mode from the capability table. |
+| Invalid automatic collection configuration | Supply a prefix or non-empty include; omit external-provider settings from the automatic route. |
+| Preferred automatic provider differs from resolved provider | The preferred provider is a routing hint, not proof of retrieval. Inspect the actual provider/source and authored chain order. |
 | Duplicate logical name or reserved mapping | Change filters, source names or explicit mapping; collections do not create namespaces. |
 | Member resolved but not accessible | Enable `mapToEnv` or `exposeInTemplates` for the intended consumer; check overrides and active scope. |
 | Local works, CI fails | Confirm the CI route and explicitly supplied process variables; local 1Password authentication is not inherited by a CI runner. |

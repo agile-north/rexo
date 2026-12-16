@@ -55,6 +55,12 @@ Inspection is not command execution. It can still load config and policy sources
 
 See [configuration reference](configuration/README.md), [secrets](configuration/secrets.md), [secret collections](configuration/secret-collections.md) and [environments](configuration/environments.md) for details. `rx config resolved` without provenance is not a guarantee that all sensitive configuration values are redacted; handle results as potentially sensitive.
 
+For opt-in `provider: auto`, `rx config explain` retains the authored directive. Secret
+doctor and preflight show the detected runtime, the automatic route's preferred provider,
+and the actual provider/source when resolved. These commands actively resolve secrets;
+`rx check` does not and reports invalid automatic collection configuration. Automatic
+collection routes require a prefix or non-empty include.
+
 ## Initialization
 
 `rx init` (alias `rx new`) creates a starter; `rx init detect` previews detection and `rx init ci --provider github|azdo|both` scaffolds thin CI wrappers.

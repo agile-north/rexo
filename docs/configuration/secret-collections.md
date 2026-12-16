@@ -11,6 +11,7 @@ In a Git repository, save the following as `.rexo/rexo.yaml` (or merge the relev
 ```yaml
 $schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
 schemaVersion: "1.0"
+name: secret-collections-demo
 secrets:
   collections:
     application:
@@ -76,6 +77,7 @@ Each `providerChain` route requires exactly one of `provider` and `providerRef`.
 
 | Provider | Individual secrets | Collections | Collection source / requirements |
 | --- | --- | --- | --- |
+| `auto` (routing) | Yes | Yes | Selects an eligible runtime-backed provider; filter required. |
 | `env` | Yes | Yes | Process and repository environment files; `prefix` or `include` required. |
 | `1password` | Yes | Yes | Developer Environment ID or name; `op` CLI 2.43.0 or newer. |
 | `exec` | Yes | Yes | Command returning a JSON object of strings; `settings.command` required. |
@@ -87,6 +89,75 @@ Each `providerChain` route requires exactly one of `provider` and `providerRef`.
 | `gitlab` (vault mode) | Yes | No | Use individual secrets or an explicit supported collection provider. |
 
 CI aliases do not enumerate a CI service's remote secret store. The workflow must explicitly expose the needed variables to the Rexo process. A provider that supports single-secret resolution does not necessarily support collection resolution.
+
+### Automatic routing
+
+Use the following fragment to inherit automatic selection for both items and collections:
+
+```yaml
+secrets:
+  defaults:
+    provider: auto
+  collections:
+    application:
+      prefix: APP_
+      stripPrefix: true
+      mapToEnv: true
+```
+
+`auto` is opt-in; the unchanged default is `env`. It is a routing directive rather than
+a provider definition, and must not be used as `secrets.providers.<name>.type`. It can
+also appear on a collection or in an explicit or inherited provider chain. Each automatic
+collection route needs an effective `prefix` or non-empty `include`; `exclude` alone is
+not a sufficient import boundary.
+
+| Runtime | Preferred provider |
+| --- | --- |
+| GitHub Actions | `github-actions` |
+| Azure DevOps | `azure-devops` |
+| GitLab CI | `gitlab-ci` |
+| Local, Bitbucket Pipelines, other or unknown CI | `env` |
+
+If the preferred provider is unavailable or cannot resolve collections, `auto` selects
+`env`. The CI collection providers and `env` use the existing environment collection
+implementation, including repository environment files; they are not remote store
+discovery. Automatic routing never infers 1Password, GitLab API/Vault, or `exec`
+configuration. Runtime identity is not authorization and does not select a deployment
+environment. Environment-specific collections still require normal activation.
+
+For example, this fragment tries a local Developer Environment before the automatic
+route. It does not import any partial result from the first route:
+
+```yaml
+secrets:
+  collections:
+    application:
+      providerChain:
+        - provider: 1password
+          selector: "<environment-id>"
+          runtime: local
+        - provider: auto
+          prefix: APP_
+          stripPrefix: true
+          include: [APP_API_KEY, APP_DATABASE_PASSWORD]
+      mapToEnv: true
+```
+
+Route-specific filters replace collection filters, including `stripPrefix: false`;
+the automatic route uses those filters rather than any external collection selector.
+Fallback remains atomic and `stopOnFirstError` applies to authored routes. Explicit
+providers without collection support still fail validation. Command-required member
+ownership, exclusions, and active-environment precedence follow the same rules as other
+collection routes. To keep logical names consistent, configure equivalent logical
+members for each route.
+
+Use `rx config explain secrets.collections.application` to inspect authored configuration,
+and `rx secrets doctor` or `rx secrets preflight` for active resolution. Diagnostics show
+the automatic route, runtime and preferred concrete provider; a successful result also
+identifies its actual provider and source. If validation reports missing filters, add a
+prefix or include list. If members are missing, check source names, exclusions and
+runtime-specific exposure. Filters limit imported logical secrets; they do not sanitize
+the ambient environment inherited by child processes.
 
 ## Provider examples
 

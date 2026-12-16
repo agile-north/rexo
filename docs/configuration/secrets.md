@@ -107,6 +107,65 @@ than inherit the command's credentials. Unix host switching does not use Windows
 
 Rexo resolves each secret item using the first matching branch below.
 
+### Automatic runtime-backed routing
+
+`auto` is an opt-in routing directive, not a secret store. The existing default remains
+`env`. Set it on an item, a chain route, or `secrets.defaults.provider` (or its
+`providerChain`); policies and execution-environment secret configuration use the same
+contract. This is a configuration fragment:
+
+```yaml
+secrets:
+  defaults:
+    provider: auto
+  items:
+    publishingKey:
+      env: NUGET_API_KEY
+      mapToEnv: NUGET_API_KEY
+```
+
+In GitHub Actions, Azure DevOps and GitLab CI, `auto` prefers the corresponding
+environment-backed CI provider; locally, on Bitbucket Pipelines and in other CI contexts,
+it selects `env`. If the preferred provider lacks the requested capability, Rexo selects
+`env`. The runtime-specific individual providers check the process environment, including
+their uppercase-name fallback; if missing, Rexo uses the normal `env` lookup including
+repository environment files. A non-empty process value takes precedence over a file.
+
+Automatic lookup chooses the environment name in this order: route `env`, route `selector`,
+item `env`, item `selector`, logical secret name. Prefer route-specific selectors and
+environment names in heterogeneous chains: an external path is not automatically
+converted into an environment name. A selected `op://` value uses the existing implicit
+1Password resolution; if it fails, the reference is not returned as a secret and Rexo does
+not fall through to a file value for that selected process variable.
+
+`auto` does not discover external stores, select deployment environments, or grant access.
+Configure 1Password, GitLab API/Vault, `exec`, and other external providers explicitly.
+Named provider definitions must have a concrete `type`: use `provider: auto` instead of
+`type: auto`. A `providerRef` named `auto` still refers to its concrete named definition.
+
+For example, this fragment prefers an explicit local secret and uses automatic routing
+only at the next chain position:
+
+```yaml
+secrets:
+  items:
+    publishingKey:
+      providerChain:
+        - provider: 1password
+          selector: "op://Publishing/NuGet/API_KEY"
+          runtime: local
+        - provider: auto
+          env: NUGET_API_KEY
+      fallbackToEnvironment: false
+```
+
+`fallbackToEnvironment: false` disables the additional *implicit* individual `env`
+fallback, not an explicitly authored `env` or `auto` route. `stopOnFirstError: true`
+stops after the first failed applicable authored route; the runtime lookup and its
+environment-file fallback are parts of one automatic route. See
+[automatic collections](secret-collections.md#automatic-routing) for collection-specific
+filtering and atomic fallback.
+
 ### 1. Inline provider or provider reference
 
 If `secrets.items.<name>.provider` or `secrets.items.<name>.providerRef` is set, Rexo resolves that route first.

@@ -40,6 +40,38 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
 
     private readonly record struct SecretRouteSelection(RepoSecretProviderRouteConfig Route, bool IsImplicitEnvironmentFallback);
 
+    private sealed record EnvironmentCollectionAttempt(
+        string? Selector,
+        string? Prefix,
+        bool StripPrefix,
+        IReadOnlyList<string>? Include,
+        IReadOnlyList<string>? Exclude,
+        bool Automatic);
+
+    private static bool IsAutomaticProvider(string? provider) =>
+        string.Equals(provider, "auto", StringComparison.OrdinalIgnoreCase);
+
+    private string SelectAutomaticProvider(bool collection)
+    {
+        var preferred = _ciInfo.IsCi ? _ciInfo.Provider?.ToLowerInvariant() switch
+        {
+            "github-actions" => "github-actions",
+            "azure-devops" => "azure-devops",
+            "gitlab-ci" => "gitlab-ci",
+            _ => "env",
+        } : "env";
+
+        if (preferred != "env" &&
+            _providers.TryResolve(preferred, out var provider) &&
+            provider is not null &&
+            (!collection || provider is ISecretCollectionProvider))
+        {
+            return preferred;
+        }
+
+        return "env";
+    }
+
     public ConfigSecretResolver(
         RepoConfig config,
         IReadOnlyDictionary<string, string> fileEnvironment,
@@ -62,6 +94,24 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
 
     internal bool MayBeProvidedByCollection(string logicalName) =>
         _config.Secrets?.Collections?.Values.Any(collection => CollectionMaySupply(collection, logicalName)) == true;
+
+    internal string DetectedSecretRuntime => _ciInfo.IsCi ? _ciInfo.Provider ?? "unknown" : "local";
+
+    internal string? DescribeAutomaticItemProvider(RepoSecretConfig item) =>
+        BuildCandidates(item).Any(candidate =>
+            IsAutomaticProvider(candidate.Route.Provider) && IsCandidateApplicable(candidate.Route.Runtime))
+            ? SelectAutomaticProvider(collection: false)
+            : null;
+
+    internal string? DescribeAutomaticCollectionProvider(RepoSecretCollectionConfig collection) =>
+        BuildCollectionCandidates(collection).Any(route =>
+            IsAutomaticProvider(route.Provider) && IsCandidateApplicable(route.Runtime))
+            ? SelectAutomaticProvider(collection: true)
+            : null;
+
+    internal bool HasAutomaticCollectionRoutes() =>
+        _config.Secrets?.Collections?.Values.Any(collection =>
+            BuildCollectionCandidates(collection).Any(route => IsAutomaticProvider(route.Provider))) == true;
 
     internal (string Provider, string? ProviderRef, string Route) DescribeCollectionRoute(
         RepoSecretCollectionConfig collection)
@@ -702,6 +752,8 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         }
 
         var candidates = BuildCollectionCandidates(collection);
+        List<EnvironmentCollectionAttempt>? environmentAttempts =
+            candidates.Any(route => IsAutomaticProvider(route.Provider) && IsCandidateApplicable(route.Runtime)) ? [] : null;
         var stopOnFirstError = collection.StopOnFirstError
             ?? _config.Secrets?.Defaults?.StopOnFirstError
             ?? false;
@@ -804,6 +856,27 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 Include: effectiveInclude,
                 Exclude: effectiveExclude);
 
+            if (environmentAttempts is not null &&
+                route.ProviderRef is null &&
+                settings is not { Count: > 0 } &&
+                provider is EnvironmentSecretCollectionProvider or GitHubActionsSecretProvider or AzureDevOpsSecretProvider or GitLabCiSecretProvider)
+            {
+                var automatic = IsAutomaticProvider(route.Provider);
+                var attempt = new EnvironmentCollectionAttempt(
+                    request.Selector, effectivePrefix, effectiveStripPrefix, effectiveInclude, effectiveExclude, automatic);
+                if (environmentAttempts.Any(previous =>
+                    (previous.Automatic || automatic) && EquivalentEnvironmentCollectionAttempt(previous, attempt)))
+                {
+                    if (automatic)
+                    {
+                        environmentAttempts.Add(attempt);
+                    }
+                    continue;
+                }
+
+                environmentAttempts.Add(attempt);
+            }
+
             SecretCollectionResolution candidate;
             try
             {
@@ -874,6 +947,18 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         return finalFailure;
     }
 
+    private static bool EquivalentEnvironmentCollectionAttempt(
+        EnvironmentCollectionAttempt left,
+        EnvironmentCollectionAttempt right) =>
+        string.Equals(left.Selector, right.Selector, StringComparison.Ordinal) &&
+        string.Equals(left.Prefix, right.Prefix, StringComparison.Ordinal) &&
+        left.StripPrefix == right.StripPrefix &&
+        EquivalentFilter(left.Include, right.Include) &&
+        EquivalentFilter(left.Exclude, right.Exclude);
+
+    private static bool EquivalentFilter(IReadOnlyList<string>? left, IReadOnlyList<string>? right) =>
+        left is null ? right is null : right is not null && left.SequenceEqual(right, StringComparer.Ordinal);
+
     private List<RepoSecretCollectionRouteConfig> BuildCollectionCandidates(RepoSecretCollectionConfig collection)
     {
         var candidates = new List<RepoSecretCollectionRouteConfig>();
@@ -924,6 +1009,23 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
     internal List<RexoError> ValidateCollectionConfigurations()
     {
         var errors = new List<RexoError>();
+        if (_config.Secrets?.Providers is { Count: > 0 } namedProviders)
+        {
+            foreach (var (providerName, provider) in namedProviders)
+            {
+                if (IsAutomaticProvider(provider.Type))
+                {
+                    errors.Add(new RexoError(
+                        ErrorCodes.ConfigSchemaInvalid,
+                        $"Secret provider '{providerName}' cannot use type 'auto'; use provider: auto or an automatic provider-chain route instead.")
+                    {
+                        Source = $"secrets.providers.{providerName}.type",
+                        SuggestedFix = "Choose a concrete provider type, or configure provider: auto on the secret or collection.",
+                    });
+                }
+            }
+        }
+
         if (_config.Secrets?.Collections is not { Count: > 0 } collections)
         {
             return errors;
@@ -1127,7 +1229,8 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                     }
                 }
 
-                if ((providerType.Equals("gitlab", StringComparison.OrdinalIgnoreCase) ||
+                if ((IsAutomaticProvider(route.Provider) ||
+                    providerType.Equals("gitlab", StringComparison.OrdinalIgnoreCase) ||
                     providerType.Equals("gitlab-ci", StringComparison.OrdinalIgnoreCase)) &&
                     settings?.TryGetValue("mode", out var mode) == true &&
                     !string.IsNullOrWhiteSpace(mode) &&
@@ -1431,7 +1534,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
     {
         if (!string.IsNullOrWhiteSpace(route.Provider))
         {
-            return route.Provider;
+            return IsAutomaticProvider(route.Provider) ? SelectAutomaticProvider(collection: true) : route.Provider;
         }
 
         if (!string.IsNullOrWhiteSpace(route.ProviderRef) &&
@@ -1540,6 +1643,15 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
 
         SecretResolution? firstFailure = null;
         SecretResolution? lastFailure = null;
+        var hasAutomaticRoute = candidates.Any(candidate =>
+            IsAutomaticProvider(candidate.Route.Provider) && IsCandidateApplicable(candidate.Route.Runtime));
+        Dictionary<string, SecretResolution>? environmentAttempts = hasAutomaticRoute
+            ? new Dictionary<string, SecretResolution>(
+                OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
+            : null;
+        HashSet<string>? automaticAttempts = hasAutomaticRoute
+            ? new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
+            : null;
         foreach (var candidate in candidates)
         {
             if (!IsCandidateApplicable(candidate.Route.Runtime))
@@ -1547,7 +1659,10 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                 continue;
             }
 
-            var providerType = ResolveCandidateProviderType(candidate.Route);
+            var automatic = IsAutomaticProvider(candidate.Route.Provider);
+            var providerType = automatic
+                ? SelectAutomaticProvider(collection: false)
+                : ResolveCandidateProviderType(candidate.Route);
             if (string.IsNullOrWhiteSpace(providerType))
             {
                 var missingProvider = new SecretResolution(
@@ -1572,10 +1687,58 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
 
             var selector = ResolveCandidateSelector(candidate.Route, item);
             var envName = ResolveCandidateEnv(candidate.Route, item);
+            if (candidate.IsImplicitEnvironmentFallback && IsAutomaticProvider(item.Provider) &&
+                item.Env is null && item.Selector is null)
+            {
+                selector = null;
+            }
 
-            var result = providerType.Equals("env", StringComparison.OrdinalIgnoreCase)
-                ? await ResolveFromEnvironmentAsync(name, item, providerType, cachePolicy, envName, selector, cancellationToken)
-                : await ResolveFromProviderAsync(name, item, providerType, cachePolicy, cancellationToken, candidate.Route.ProviderRef, selector);
+            var effectiveEnvName = automatic
+                ? candidate.Route.Env ?? candidate.Route.Selector ?? item.Env ?? item.Selector ?? name
+                : envName ?? selector ?? item.Env ?? item.Selector ?? name;
+            SecretResolution result;
+            if (automatic)
+            {
+                environmentAttempts!.TryGetValue(effectiveEnvName, out var previousEnvironmentAttempt);
+                result = !automaticAttempts!.Add(effectiveEnvName) && previousEnvironmentAttempt is not null
+                    ? previousEnvironmentAttempt
+                    : await ResolveAutomaticSecretAsync(
+                        name, item, providerType, cachePolicy, effectiveEnvName, previousEnvironmentAttempt, cancellationToken);
+                if (ReferenceEquals(firstFailure, previousEnvironmentAttempt))
+                {
+                    firstFailure = result;
+                }
+                environmentAttempts[effectiveEnvName] = result;
+            }
+            else if (providerType.Equals("env", StringComparison.OrdinalIgnoreCase))
+            {
+                var equivalentToAutomatic = candidate.Route.ProviderRef is null &&
+                    item.ProviderRef is null && item.Settings is not { Count: > 0 };
+                if (equivalentToAutomatic &&
+                    automaticAttempts?.Contains(effectiveEnvName) == true &&
+                    environmentAttempts!.TryGetValue(effectiveEnvName, out var previous))
+                {
+                    result = previous;
+                }
+                else
+                {
+                    result = await ResolveFromEnvironmentAsync(
+                        name, item, providerType, cachePolicy, envName, selector,
+                        safeReferenceErrors: hasAutomaticRoute, cancellationToken: cancellationToken);
+                    if (equivalentToAutomatic && environmentAttempts is not null)
+                    {
+                        environmentAttempts[effectiveEnvName] = result;
+                    }
+                }
+            }
+            else
+            {
+                result = await ResolveFromProviderAsync(name, item, providerType, cachePolicy, cancellationToken, candidate.Route.ProviderRef, selector);
+                if (hasAutomaticRoute && !result.Success)
+                {
+                    result = result with { Error = $"Secret '{name}' could not be resolved from provider '{providerType}'." };
+                }
+            }
 
             if (result.Success)
             {
@@ -1609,6 +1772,57 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             "none",
             GetFallbackErrorMessage(name, item),
             false);
+    }
+
+    private async Task<SecretResolution> ResolveAutomaticSecretAsync(
+        string name,
+        RepoSecretConfig item,
+        string providerType,
+        SecretCachePolicy cachePolicy,
+        string envName,
+        SecretResolution? previousEnvironmentAttempt,
+        CancellationToken cancellationToken)
+    {
+        if (providerType.Equals("env", StringComparison.OrdinalIgnoreCase))
+        {
+            return previousEnvironmentAttempt is not null
+                ? previousEnvironmentAttempt with { Error = $"Environment secret for '{name}' could not be resolved." }
+                : await ResolveFromEnvironmentAsync(
+                    name, item, "env", cachePolicy, envName, safeReferenceErrors: true,
+                    isolateReferenceSettings: true, cancellationToken: cancellationToken);
+        }
+
+        // A selected process value takes precedence even when dereferencing it failed.
+        if (previousEnvironmentAttempt is { Success: false, Source: "env" })
+        {
+            return previousEnvironmentAttempt with { Error = $"Environment secret for '{name}' could not be resolved." };
+        }
+
+        if (!_providers.TryResolve(providerType, out var provider) || provider is null)
+        {
+            return await ResolveFromEnvironmentAsync(
+                name, item, "env", cachePolicy, envName, safeReferenceErrors: true,
+                isolateReferenceSettings: true, cancellationToken: cancellationToken);
+        }
+
+        var processResult = await provider.ResolveAsync(
+            new SecretRequest(name, providerType, envName, IsRequired(item), cachePolicy),
+            cancellationToken);
+        if (processResult.Success && !string.IsNullOrWhiteSpace(processResult.Value))
+        {
+            var resolved = await ResolveEnvironmentValueAsync(
+                name, item, providerType, cachePolicy, processResult.Value, processResult.Source, envName,
+                safeReferenceErrors: true, isolateReferenceSettings: true, cancellationToken: cancellationToken);
+            return resolved.Success && !LooksLikeOnePasswordSelector(processResult.Value)
+                ? resolved with { Cached = cachePolicy.Enabled }
+                : resolved;
+        }
+
+        return previousEnvironmentAttempt is not null
+            ? previousEnvironmentAttempt with { Error = $"Environment secret for '{name}' could not be resolved." }
+            : await ResolveFromEnvironmentAsync(
+                name, item, "env", cachePolicy, envName, safeReferenceErrors: true,
+                isolateReferenceSettings: true, cancellationToken: cancellationToken);
     }
 
     private async Task<SecretResolution> ResolveFromProviderAsync(
@@ -1859,18 +2073,20 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         SecretCachePolicy cachePolicy,
         string? envOverride = null,
         string? selectorOverride = null,
+        bool safeReferenceErrors = false,
+        bool isolateReferenceSettings = false,
         CancellationToken cancellationToken = default)
     {
         var envName = envOverride ?? selectorOverride ?? item.Env ?? item.Selector ?? name;
         var fromProcess = Environment.GetEnvironmentVariable(envName);
         if (!string.IsNullOrWhiteSpace(fromProcess))
         {
-            return await ResolveEnvironmentValueAsync(name, item, providerType, cachePolicy, fromProcess, "env", envName, cancellationToken);
+            return await ResolveEnvironmentValueAsync(name, item, providerType, cachePolicy, fromProcess, "env", envName, safeReferenceErrors, isolateReferenceSettings, cancellationToken);
         }
 
         if (_fileEnvironment.TryGetValue(envName, out var fromFile) && !string.IsNullOrWhiteSpace(fromFile))
         {
-            return await ResolveEnvironmentValueAsync(name, item, providerType, cachePolicy, fromFile, "file-env", envName, cancellationToken);
+            return await ResolveEnvironmentValueAsync(name, item, providerType, cachePolicy, fromFile, "file-env", envName, safeReferenceErrors, isolateReferenceSettings, cancellationToken);
         }
 
         return new SecretResolution(
@@ -1891,6 +2107,8 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         string value,
         string source,
         string envName,
+        bool safeReferenceErrors,
+        bool isolateReferenceSettings,
         CancellationToken cancellationToken)
     {
         if (!LooksLikeOnePasswordSelector(value))
@@ -1901,7 +2119,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         var onePasswordProviderRef = ResolveImplicitOnePasswordProviderRef();
         var onePasswordResolution = await ResolveFromProviderAsync(
             name,
-            item,
+            isolateReferenceSettings ? item with { ProviderRef = null, Settings = null } : item,
             "1password",
             cachePolicy,
             cancellationToken,
@@ -1919,7 +2137,9 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             null,
             providerType,
             source,
-            $"Environment secret '{envName}' for '{name}' points to 1Password selector '{value}', but 1Password resolution failed: {onePasswordResolution.Error}",
+            safeReferenceErrors
+                ? $"Environment secret for '{name}' could not be resolved from its 1Password reference."
+                : $"Environment secret '{envName}' for '{name}' points to 1Password selector '{value}', but 1Password resolution failed: {onePasswordResolution.Error}",
             false);
     }
 
@@ -2021,6 +2241,11 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
     {
         return BuildCollectionCandidates(collection).Any(route =>
         {
+            if (IsAutomaticProvider(route.Provider) && !IsCandidateApplicable(route.Runtime))
+            {
+                return false;
+            }
+
             var providerType = ResolveCollectionCandidateProviderType(route);
             return CollectionMaySupply(
                 route.Prefix ?? collection.Prefix,

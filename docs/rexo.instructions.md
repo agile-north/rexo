@@ -231,6 +231,37 @@ when you need to verify that required secret providers can currently resolve the
 
 Use `secrets.collections` for bulk provider imports; use `secrets.items` for per-item selectors, aliases and cache policies. Both share the flat logical namespace.
 
+`auto` is an opt-in runtime-backed routing directive; the default remains `env`. It can
+be inherited by both items and collections:
+
+```yaml
+secrets:
+  defaults:
+    provider: auto
+  collections:
+    application:
+      prefix: APP_
+      stripPrefix: true
+      mapToEnv: true
+```
+
+An explicit chain can use automatic routing after an external provider:
+
+```yaml
+providerChain:
+  - provider: 1password
+    selector: "<environment-id>"
+    runtime: local
+  - provider: auto
+```
+
+These are fragments, not complete configuration files. Automatic collections require a
+prefix or non-empty include and fallback is atomic. `fallbackToEnvironment: false` disables
+only the implicit individual environment fallback, not an explicitly configured `auto`
+route. External stores require explicit configuration; runtime detection is not
+authorization and does not select deployment environments. Do not invent configuration
+fields or use `type: auto` in named providers.
+
 ```yaml
 secrets:
   collections:

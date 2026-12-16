@@ -1221,6 +1221,119 @@ public sealed class SecretsExecutionTests
         }
     }
 
+    [Fact]
+    public async Task CheckReportsInvalidAutomaticCollectionWithoutResolvingIt()
+    {
+        var root = Path.Join(Path.GetTempPath(), $"rexo-auto-check-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Join(root, "rexo.yaml"), "schemaVersion: \"1.0\"");
+            var config = CreateConfig("echo unused", new RepoSecretsConfig
+            {
+                Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                {
+                    ["application"] = new() { Provider = "auto" },
+                },
+            });
+
+            var result = await ExecuteBuiltinCommandAsync(config, root, "check");
+
+            Assert.False(result.Success);
+            Assert.Contains("prefix or include", result.Message ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("local", "env")]
+    [InlineData("github", "github-actions")]
+    [InlineData("azure", "azure-devops")]
+    [InlineData("gitlab", "gitlab-ci")]
+    [InlineData("unknown", "env")]
+    public async Task AutomaticSecretsAreConsumedByTheSameCommandAcrossRuntimes(string runtime, string expectedProvider)
+    {
+        var variables = new Dictionary<string, string?>
+        {
+            ["GITHUB_ACTIONS"] = runtime == "github" ? "true" : null,
+            ["TF_BUILD"] = runtime == "azure" ? "True" : null,
+            ["GITLAB_CI"] = runtime == "gitlab" ? "true" : null,
+            ["BITBUCKET_BUILD_NUMBER"] = null,
+            ["CI"] = runtime == "unknown" ? "true" : null,
+            ["REXO_AUTO_E2E_PUBLISHING"] = "synthetic-publishing",
+            ["REXO_AUTO_E2E_APP_API_KEY"] = "synthetic-api",
+            ["REXO_AUTO_E2E_APP_DATABASE_PASSWORD"] = "synthetic-database",
+        };
+        var originals = variables.Keys.ToDictionary(name => name, Environment.GetEnvironmentVariable, StringComparer.Ordinal);
+        var root = Path.Join(Path.GetTempPath(), $"rexo-auto-e2e-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            foreach (var (name, value) in variables)
+            {
+                Environment.SetEnvironmentVariable(name, value);
+            }
+
+            await File.WriteAllTextAsync(Path.Join(root, "verify-secrets.ps1"), """
+                if ($env:PUBLISHING_KEY -cne 'synthetic-publishing' -or
+                    $env:API_KEY -cne 'synthetic-api' -or
+                    $env:DATABASE_PASSWORD -cne 'synthetic-database') {
+                    throw 'Secret mapping did not match.'
+                }
+                Write-Output 'verified'
+                """);
+            var config = CreateConfig(
+                "pwsh -NoProfile -File verify-secrets.ps1",
+                new RepoSecretsConfig
+                {
+                    Defaults = new() { Provider = "auto" },
+                    Items = new Dictionary<string, RepoSecretConfig>
+                    {
+                        ["publishingKey"] = new() { Env = "REXO_AUTO_E2E_PUBLISHING", MapToEnv = "PUBLISHING_KEY" },
+                    },
+                    Collections = new Dictionary<string, RepoSecretCollectionConfig>
+                    {
+                        ["application"] = new()
+                        {
+                            Prefix = "REXO_AUTO_E2E_APP_",
+                            StripPrefix = true,
+                            Include = ["REXO_AUTO_E2E_APP_API_KEY", "REXO_AUTO_E2E_APP_DATABASE_PASSWORD"],
+                            MapToEnv = true,
+                        },
+                    },
+                });
+            config = config with
+            {
+                Commands = new Dictionary<string, RepoCommandConfig>
+                {
+                    ["run"] = config.Commands!["run"] with { RequiredSecrets = ["publishingKey", "API_KEY", "DATABASE_PASSWORD"] },
+                },
+            };
+
+            var preflight = await ExecuteBuiltinCommandAsync(config, root, "secrets preflight");
+            var result = await ExecuteConfigCommandAsync(config, root);
+
+            Assert.True(preflight.Success, preflight.Message);
+            Assert.Contains($"provider={expectedProvider}", preflight.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.True(result.Success, result.Message);
+            var output = Assert.IsType<string>(result.Steps[0].Outputs["stdout"]);
+            Assert.Contains("verified", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("synthetic-", output, StringComparison.Ordinal);
+            Assert.DoesNotContain("synthetic-", preflight.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            foreach (var (name, value) in originals)
+            {
+                Environment.SetEnvironmentVariable(name, value);
+            }
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static async Task<CommandResult> ExecuteConfigCommandAsync(
         RepoConfig config,
         string repositoryRoot,

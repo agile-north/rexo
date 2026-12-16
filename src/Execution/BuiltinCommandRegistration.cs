@@ -551,6 +551,20 @@ public static class BuiltinCommandRegistration
         }
 
         var secrets = config?.Secrets;
+        if (secrets?.Collections is { Count: > 0 })
+        {
+            using var resolver = new ConfigSecretResolver(
+                config!, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+                SecretProviderRegistry.CreateDefault());
+            if (resolver.HasAutomaticCollectionRoutes())
+            {
+                foreach (var error in resolver.ValidateCollectionConfigurations())
+                {
+                    findings.Add(new CheckFinding("secrets.configuration.invalid", "error", error.Message));
+                }
+            }
+        }
+
         if (secrets?.Items?.Any(item => item.Value.Required ?? secrets.Defaults?.Required ?? true) == true)
         {
             findings.Add(new CheckFinding(
@@ -1429,6 +1443,13 @@ public static class BuiltinCommandRegistration
                     $"templates={(exposeInTemplates ? "yes" : "no")}",
                     $"source={source}",
                 };
+                var automaticProvider = resolver.DescribeAutomaticItemProvider(definition);
+                if (automaticProvider is not null)
+                {
+                    details.Add("automaticRoute=auto");
+                    details.Add($"runtime={resolver.DetectedSecretRuntime}");
+                    details.Add($"automaticProvider={automaticProvider}");
+                }
 
                 var mappedEnvironmentNames = resolved && metadata!.Mappings is { Count: > 0 }
                     ? metadata.Mappings
@@ -1473,6 +1494,13 @@ public static class BuiltinCommandRegistration
                         : (required ? "unavailable-required" : "unavailable-optional");
                 lines.Add($"  [{(!resolveProviders ? "INFO" : resolved && resolution!.Success ? "OK" : required && resolved ? "WARN" : "COLLECTION")}] {name}");
                 lines.Add($"       provider={provider}");
+                var automaticProvider = resolver.DescribeAutomaticCollectionProvider(collection);
+                if (automaticProvider is not null)
+                {
+                    lines.Add("       automaticRoute=auto");
+                    lines.Add($"       runtime={resolver.DetectedSecretRuntime}");
+                    lines.Add($"       automaticProvider={automaticProvider}");
+                }
                 lines.Add($"       providerRef={providerRef ?? "inline"}");
                 lines.Add($"       route={route}");
                 lines.Add($"       origin={(environmentSpecific ? "environment" : "repository")}");

@@ -1379,11 +1379,13 @@ public sealed partial class RepoConfigurationLoader
             var details = string.Join(
                 Environment.NewLine,
                 errors.Select(e => $"- {e.Path}: {e.Kind} ({e.Property})"));
+            var automaticProviderError = ExplainAutomaticNamedProvider(jsonText);
 
             throw new InvalidOperationException(
                 "Configuration does not match the declared schema. Validation errors:" +
                 Environment.NewLine +
-                details);
+                details +
+                (automaticProviderError is null ? string.Empty : Environment.NewLine + automaticProviderError));
         }
     }
 
@@ -1454,12 +1456,64 @@ public sealed partial class RepoConfigurationLoader
             var details = string.Join(
                 Environment.NewLine,
                 errors.Select(e => $"- {e.Path}: {e.Kind} ({e.Property})"));
+            var automaticProviderError = ExplainAutomaticNamedProvider(jsonText);
 
             throw new InvalidOperationException(
                 "Policy does not match the declared schema. Validation errors:" +
                 Environment.NewLine +
-                details);
+                details +
+                (automaticProviderError is null ? string.Empty : Environment.NewLine + automaticProviderError));
         }
+    }
+
+    private static string? ExplainAutomaticNamedProvider(string jsonText)
+    {
+        using var document = JsonDocument.Parse(jsonText);
+        var root = document.RootElement;
+        var error = ExplainAutomaticNamedProviderInSecrets(root, "secrets");
+        if (error is not null)
+        {
+            return error;
+        }
+
+        if (root.ValueKind == JsonValueKind.Object &&
+            root.TryGetProperty("environments", out var environments) &&
+            environments.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var environment in environments.EnumerateObject())
+            {
+                error = ExplainAutomaticNamedProviderInSecrets(environment.Value, $"environments.{environment.Name}.secrets");
+                if (error is not null)
+                {
+                    return error;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string? ExplainAutomaticNamedProviderInSecrets(JsonElement owner, string path)
+    {
+        if (owner.ValueKind != JsonValueKind.Object ||
+            !owner.TryGetProperty("secrets", out var secrets) || secrets.ValueKind != JsonValueKind.Object ||
+            !secrets.TryGetProperty("providers", out var providers) || providers.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        foreach (var provider in providers.EnumerateObject())
+        {
+            if (provider.Value.ValueKind == JsonValueKind.Object &&
+                provider.Value.TryGetProperty("type", out var type) &&
+                type.ValueKind == JsonValueKind.String &&
+                string.Equals(type.GetString(), "auto", StringComparison.OrdinalIgnoreCase))
+            {
+                return $"- {path}.providers.{provider.Name}.type: use a concrete type; configure provider: auto on an item, collection, or route instead.";
+            }
+        }
+
+        return null;
     }
 
     private static string? FindLocalSchemaPath(string baseDirectory, string schemaFileName)

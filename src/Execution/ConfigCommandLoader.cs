@@ -269,7 +269,7 @@ public sealed class ConfigCommandLoader
                 EnvironmentSpecificSecretNames = null,
                 EnvironmentSpecificSecretCollectionNames = null,
             };
-        using var secretResolver = new ConfigSecretResolver(secretConfig, fileEnvironment, _secretProviders);
+        using var secretResolver = new ConfigSecretResolver(secretConfig, fileEnvironment, _secretProviders, ciInfo);
         var deferredEnvironmentSecretNames = secretConfig.EnvironmentSpecificSecretNames is { } environmentSecretNames
             ? new HashSet<string>(environmentSecretNames, StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);

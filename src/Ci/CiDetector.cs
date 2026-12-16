@@ -179,7 +179,10 @@ public static class CiDetector
         };
     }
 
-    private static string? ReadAutomationMetadata(string variableName, bool allowUrlFragment = false)
+    private static string? ReadAutomationMetadata(
+        string variableName,
+        bool allowUrlFragment = false,
+        bool allowUrlPercentEscapes = false)
     {
         var value = Environment.GetEnvironmentVariable(variableName);
         if (string.IsNullOrWhiteSpace(value) || value.Length > MaxAutomationMetadataLength)
@@ -191,7 +194,9 @@ public static class CiDetector
         {
             if (char.IsControl(character) ||
                 character is '\u0085' or '\u2028' or '\u2029' ||
-                IsShellSensitiveMetadataCharacter(character) && !(allowUrlFragment && character == '#'))
+                IsShellSensitiveMetadataCharacter(character) &&
+                !(allowUrlFragment && character == '#') &&
+                !(allowUrlPercentEscapes && character == '%'))
             {
                 return null;
             }
@@ -203,13 +208,17 @@ public static class CiDetector
     private static bool IsShellSensitiveMetadataCharacter(char character) =>
         character is '$' or '`' or ';' or '&' or '|' or '<' or '>' or
             '(' or ')' or '{' or '}' or '[' or ']' or '*' or '?' or '~' or
-            '!' or '^' or '%' or '#' or '\\' or '"' or '\'' or '@';
+            '!' or '^' or '%' or '#' or '\\' or '"' or '\'';
 
     private static string? ReadAutomationJobUrl()
     {
-        var value = ReadAutomationMetadata("REXO_AUTOMATION_JOB_URL", allowUrlFragment: true);
+        var value = ReadAutomationMetadata(
+            "REXO_AUTOMATION_JOB_URL",
+            allowUrlFragment: true,
+            allowUrlPercentEscapes: true);
         if (value is null ||
             value.Contains('?') ||
+            !HasValidPercentEscapes(value) ||
             !Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
             uri.UserInfo.Length > 0 ||
             !(string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
@@ -219,5 +228,33 @@ public static class CiDetector
         }
 
         return value;
+    }
+
+    private static bool HasValidPercentEscapes(string value)
+    {
+        for (var index = 0; index < value.Length; index++)
+        {
+            if (value[index] != '%')
+            {
+                continue;
+            }
+
+            if (index + 2 >= value.Length ||
+                !Uri.IsHexDigit(value[index + 1]) ||
+                !Uri.IsHexDigit(value[index + 2]))
+            {
+                return false;
+            }
+
+            var escapedCharacter = (Uri.FromHex(value[index + 1]) << 4) | Uri.FromHex(value[index + 2]);
+            if (escapedCharacter < 0x20 || escapedCharacter == 0x7f)
+            {
+                return false;
+            }
+
+            index += 2;
+        }
+
+        return true;
     }
 }

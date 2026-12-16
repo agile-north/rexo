@@ -114,7 +114,7 @@ Configured options support `--name value` and `--name=value`; declared boolean o
 | Command missing or unexpected | `rx list --include-hidden`, `rx explain <command>`, `rx config sources` |
 | Invalid or unexpected config | `rx check`, `rx config explain <path>`, schema validation |
 | Wrong environment | `rx environment resolve --json` |
-| AWX/Ansible identity or metadata missing | `rx doctor`; verify the process marker and [metadata bridge](integrations/ansible.md#explicit-execution-context) on the actual execution host |
+| AWX/Ansible identity or metadata missing | `rx doctor`; verify the process marker and metadata validation rules in the [metadata bridge](integrations/ansible.md#explicit-execution-context) on the actual execution host |
 | Remote policy hash mismatch | Review the changed source; use `rx update` deliberately, then `rx restore` |
 | Version differs from expectation | `rx config explain versioning.provider`, [versioning](configuration/versioning.md) |
 | Tool or credential unavailable | `rx doctor`, `rx check`, provider-specific docs; use secret preflight only when appropriate |

@@ -184,6 +184,8 @@ public sealed class CiDetectorTests
     [InlineData("https://controller.example/jobs/1234?token=secret")]
     [InlineData("https://controller.example/jobs/1234#?token=secret")]
     [InlineData("ftp://controller.example/jobs/1234")]
+    [InlineData("https://controller.example/jobs/release%2Gverification")]
+    [InlineData("https://controller.example/jobs/release%0Averification")]
     [InlineData("not a url")]
     public void DetectOmitsUnsafeAutomationJobUrl(string jobUrl)
     {
@@ -195,6 +197,25 @@ public sealed class CiDetectorTests
 
         Assert.Equal("awx", result.Provider);
         Assert.Null(result.BuildUrl);
+    }
+
+    [Fact]
+    public void DetectAcceptsEmailActorAndPercentEncodedJobUrl()
+    {
+        using var environment = CiEnvironmentVariableScope.CreateIsolatedCiScope();
+        const string jobName = "Nightly application verification";
+        const string actor = "build-bot@example.invalid";
+        const string jobUrl = "https://controller.example/jobs/release%20verification#details";
+        Environment.SetEnvironmentVariable("REXO_AUTOMATION_CONTEXT", "awx");
+        Environment.SetEnvironmentVariable("REXO_AUTOMATION_JOB_NAME", jobName);
+        Environment.SetEnvironmentVariable("REXO_AUTOMATION_ACTOR", actor);
+        Environment.SetEnvironmentVariable("REXO_AUTOMATION_JOB_URL", jobUrl);
+
+        var result = CiDetector.Detect();
+
+        Assert.Equal(jobName, result.JobName);
+        Assert.Equal(actor, result.Actor);
+        Assert.Equal(jobUrl, result.BuildUrl);
     }
 
     [Fact]
@@ -220,6 +241,7 @@ public sealed class CiDetectorTests
     [InlineData("next\u0085line")]
     [InlineData("line\u2028separator")]
     [InlineData("paragraph\u2029separator")]
+    [InlineData("first\nsecond")]
     public void DetectOmitsMetadataContainingUnsafeLineOrControlCharacters(string value)
     {
         using var environment = CiEnvironmentVariableScope.CreateIsolatedCiScope();
@@ -239,6 +261,8 @@ public sealed class CiDetectorTests
     [InlineData("workflow&whoami")]
     [InlineData("%COMSPEC%")]
     [InlineData("@(whoami)")]
+    [InlineData("Release (staging)")]
+    [InlineData("Release's verification")]
     public void DetectOmitsAutomationMetadataContainingShellSyntax(string value)
     {
         using var environment = CiEnvironmentVariableScope.CreateIsolatedCiScope();

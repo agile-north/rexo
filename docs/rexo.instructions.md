@@ -399,6 +399,9 @@ references for full configuration and capability details.
 - The context marker is not authorization, and repository environment files cannot activate the
   parent invocation's context. Use the existing `--json-file` result and run-manifest sidecar. AWX workflow artifacts require
   playbook-owned `set_stats`; generic stdout emission is not workflow artifact propagation.
+- Treat AWX/Ansible metadata as untrusted descriptive data, not shell syntax or authorization.
+  Rexo's conservative metadata filter is defense in depth, not shell escaping; do not interpolate
+  retained values into executable shell text without target-specific validation or quoting.
 - Automatic routing selects only the registered environment-backed aliases based on the detected
   context; it does not enumerate AWX credentials or decrypt Ansible Vault data. There is no AWX API
   or Ansible playbook execution management. Follow the [canonical integration guide](https://github.com/agile-north/rexo/blob/main/docs/integrations/ansible.md)

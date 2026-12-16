@@ -90,13 +90,23 @@ Only these process variables are read when a supported marker is selected:
 | `REXO_AUTOMATION_ACTOR` | `Actor` | Optional initiating user or service identity. |
 | `REXO_AUTOMATION_JOB_URL` | `BuildUrl` | Optional explicit absolute HTTP(S) job URL. |
 
-Empty values are omitted. Metadata longer than 4,096 characters or containing control, multiline,
-or shell metacharacters is omitted without failing execution; `#` is allowed only in a validated
-job-URL fragment. Retained metadata is not escaped for a particular shell; treat it as untrusted and
-quote or validate it for the target shell when using it in commands. A job URL must not contain
-credentials or a literal `?` (including in a fragment); an ordinary UI fragment is allowed. Do not
-include tokens, credentials, or other sensitive data in it. Rexo does not derive a URL or make a
-network request.
+Empty values are omitted. Metadata longer than 4,096 characters or containing control or multiline
+characters is omitted without failing execution. A conservative filter also omits common shell
+syntax characters from descriptive fields; this currently excludes some otherwise valid job names
+containing parentheses or quotes. Actor identities may contain `@`. Validated job URLs may contain
+percent-encoded path characters and an ordinary `#` fragment, but not credentials or a literal `?`
+(including in a fragment). Malformed percent escapes and non-HTTP(S) URLs are omitted. Do not
+include encoded control characters, tokens, credentials, or other sensitive data in a URL. Rexo
+does not derive a URL or make a network request.
+
+These values remain untrusted descriptive metadata. Rexo exposes them through `CiInfo`, supported
+`{{ci.*}}` templates, structured outputs and run manifests; detected context is also reported by
+diagnostics. Native commands use the platform shell, and container commands use the configured
+entrypoint or `/bin/sh -c`. The metadata character filter is defense in depth, not shell escaping or
+a complete injection defense. Rexo does not make metadata safe for executable command text. Do not
+interpolate it into a shell command without validation or quoting appropriate to the target
+execution context. Metadata does not establish identity, authorization, publication permission,
+source branch or deployment environment.
 
 Metadata is deliberately not copied to the repository name, branch, tag, pull-request state,
 commit SHA, or run attempt. Rexo's Git detector remains authoritative for the repository being
@@ -304,7 +314,7 @@ is atomic; mappings and template exposure are independent opt-ins. Neither alias
 credential provenance. A source value may originate from an injected credential or a file.
 When `provider: auto` is used, AWX selects the `awx` alias and standalone Ansible selects
 `ansible`; automatic routing remains environment-backed and does not query credential stores.
-See the [automatic-routing reference](../configuration/secrets.md#automatic-routing).
+See the [automatic-routing reference](../configuration/secrets.md#automatic-runtime-backed-routing).
 
 ### Runtime-aware provider chains
 

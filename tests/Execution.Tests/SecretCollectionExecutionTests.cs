@@ -1615,36 +1615,37 @@ public sealed class SecretCollectionExecutionTests
         }
     }
 
-        [Theory]
-        [InlineData("env")]
-        [InlineData("awx")]
-        [InlineData("ansible")]
-        public async Task EnvironmentCollectionPrefersProcessValueOverFileValue(string providerType)
+    [Theory]
+    [InlineData("env")]
+    [InlineData("awx")]
+    [InlineData("ansible")]
+    public async Task EnvironmentCollectionPrefersProcessValueOverFileValue(string providerType)
+    {
+        const string name = "REXO_COLLECTION_PROCESS_PRECEDENCE";
+        var original = Environment.GetEnvironmentVariable(name);
+        Environment.SetEnvironmentVariable(name, "process-secret");
+        try
         {
-            const string name = "REXO_COLLECTION_PROCESS_PRECEDENCE";
-            var original = Environment.GetEnvironmentVariable(name);
-            Environment.SetEnvironmentVariable(name, "process-secret");
-            try
-            {
-                var provider = new EnvironmentSecretCollectionProvider();
-                var result = await provider.ResolveCollectionAsync(
-                    new SecretCollectionRequest(
-                        "application",
-                        providerType,
-                        null,
-                        null,
-                        FileEnvironment: new Dictionary<string, string> { [name] = "file-secret" },
-                        Include: [name]),
-                    CancellationToken.None);
+            var provider = new EnvironmentSecretCollectionProvider(providerType);
+            var result = await provider.ResolveCollectionAsync(
+                new SecretCollectionRequest(
+                    "application",
+                    providerType,
+                    null,
+                    null,
+                    FileEnvironment: new Dictionary<string, string> { [name] = "file-secret" },
+                    Include: [name]),
+                CancellationToken.None);
 
-                Assert.True(result.Success);
-                Assert.Equal("process-secret", Assert.Single(result.Members!).Value);
-            }
-            finally
-            {
-                Environment.SetEnvironmentVariable(name, original);
-            }
+            Assert.True(result.Success);
+            Assert.Equal(providerType, result.Provider);
+            Assert.Equal("process-secret", Assert.Single(result.Members!).Value);
         }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, original);
+        }
+    }
 
         [Fact]
         public async Task WindowsProcessVariableWinsOverCaseVariantFileVariable()

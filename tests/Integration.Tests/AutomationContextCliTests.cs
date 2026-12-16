@@ -39,6 +39,7 @@ public sealed class AutomationContextCliTests
         "REXO_AUTOMATION_ACTOR",
         "REXO_AUTOMATION_JOB_URL",
         "APP_API_KEY",
+        "APP_INDIVIDUAL_KEY",
         "REXO_TEST_ITEM_AWX",
         "REXO_TEST_ITEM_ANSIBLE",
         "REXO_TEST_RUNTIME_AWX_RUNTIME_KEY",
@@ -57,6 +58,7 @@ public sealed class AutomationContextCliTests
         "REXO_TEST_FALLBACK_ANSIBLE_MISSING",
         "APP_API_KEY",
         "APP_OPTIONAL_TOKEN",
+        "REXO_FILE_ONLY_UNRELATED",
         "APP_REGION",
         "REXO_UNRELATED_AMBIENT",
         "REXO_TEST_PROVIDER_BOOTSTRAP",
@@ -160,6 +162,22 @@ public sealed class AutomationContextCliTests
         try
         {
             SetCombinedAutomationEnvironment(context);
+            await File.WriteAllTextAsync(
+                Path.Join(repository, ".env"),
+                """
+                APP_INDIVIDUAL_KEY=synthetic-dotenv-individual-root
+                APP_API_KEY=synthetic-dotenv-api-root
+                APP_OPTIONAL_TOKEN=synthetic-dotenv-optional-root
+                REXO_FILE_ONLY_UNRELATED=synthetic-dotenv-unrelated-root
+                """);
+            await File.WriteAllTextAsync(
+                Path.Join(repository, ".rexo", ".env"),
+                """
+                APP_INDIVIDUAL_KEY=synthetic-dotenv-individual-rexo
+                APP_API_KEY=synthetic-dotenv-api-rexo
+                APP_OPTIONAL_TOKEN=synthetic-dotenv-optional-rexo
+                REXO_FILE_ONLY_UNRELATED=synthetic-dotenv-unrelated-rexo
+                """);
             Environment.CurrentDirectory = repository;
             using var stdout = new StringWriter(CultureInfo.InvariantCulture);
             using var stderr = new StringWriter(CultureInfo.InvariantCulture);
@@ -191,10 +209,20 @@ public sealed class AutomationContextCliTests
             foreach (var secret in new[]
             {
                 "synthetic-combined-api-key",
+                "synthetic-combined-individual-secret",
                 "synthetic-provider-bootstrap",
+                "synthetic-dotenv-individual-root",
+                "synthetic-dotenv-individual-rexo",
+                "synthetic-dotenv-api-root",
+                "synthetic-dotenv-api-rexo",
+                "synthetic-dotenv-optional-root",
+                "synthetic-dotenv-optional-rexo",
+                "synthetic-dotenv-unrelated-root",
+                "synthetic-dotenv-unrelated-rexo",
             })
             {
                 Assert.DoesNotContain(secret, stdout.ToString(), StringComparison.Ordinal);
+                Assert.DoesNotContain(secret, stderr.ToString(), StringComparison.Ordinal);
                 Assert.DoesNotContain(secret, resultJson, StringComparison.Ordinal);
                 Assert.DoesNotContain(secret, manifestJson, StringComparison.Ordinal);
             }
@@ -301,6 +329,71 @@ public sealed class AutomationContextCliTests
             Assert.DoesNotContain("synthetic-dotenv-secret", stderr.ToString(), StringComparison.Ordinal);
             Assert.DoesNotContain("synthetic-dotenv-secret", resultJson, StringComparison.Ordinal);
             Assert.DoesNotContain("synthetic-dotenv-secret", manifestJson, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+            Environment.CurrentDirectory = originalDirectory;
+            DeleteRepository(repository);
+        }
+    }
+
+    [Fact]
+    public async Task DisabledRepositoryDotEnvDoesNotResolveRequiredIndividualSecret()
+    {
+        using var environment = new TestEnvironmentScope(EnvironmentNames);
+        var repository = await CreateRepositoryAsync(
+            BuildDotEnvConfig(loadFiles: false, requireIndividualFromDotEnv: true),
+            CreateDotEnvVerificationScript(sentinel: true));
+        var originalDirectory = Environment.CurrentDirectory;
+        var originalOut = Console.Out;
+        var originalError = Console.Error;
+        var resultPath = Path.Join(repository, "artifacts", "dotenv-disabled.json");
+
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Join(repository, ".env"),
+                """
+                REXO_AUTOMATION_CONTEXT=awx
+                APP_INDIVIDUAL_DOTENV_SECRET=synthetic-individual-dotenv-secret
+                """);
+            await File.WriteAllTextAsync(
+                Path.Join(repository, ".rexo", ".env"),
+                "APP_INDIVIDUAL_DOTENV_SECRET=synthetic-nested-individual-dotenv-secret\n");
+            Environment.CurrentDirectory = repository;
+            using var stdout = new StringWriter(CultureInfo.InvariantCulture);
+            using var stderr = new StringWriter(CultureInfo.InvariantCulture);
+            Console.SetOut(stdout);
+            Console.SetError(stderr);
+
+            var exitCode = await Program.ExecuteAsync(
+                ["--quiet", "--json-file", resultPath, "test-dotenv"],
+                CancellationToken.None);
+
+            Assert.NotEqual(0, exitCode);
+            Assert.False(File.Exists(Path.Join(repository, "child-ran.txt")));
+            var resultJson = await File.ReadAllTextAsync(resultPath);
+            var manifestJson = await File.ReadAllTextAsync(
+                resultPath.Replace(".json", "-manifest.json", StringComparison.OrdinalIgnoreCase));
+            using var result = JsonDocument.Parse(resultJson);
+            using var manifest = JsonDocument.Parse(manifestJson);
+
+            Assert.False(result.RootElement.GetProperty("Success").GetBoolean());
+            Assert.Null(manifest.RootElement.GetProperty("CiProvider").GetString());
+            Assert.False(manifest.RootElement.GetProperty("IsCi").GetBoolean());
+            foreach (var value in new[]
+            {
+                "synthetic-individual-dotenv-secret",
+                "synthetic-nested-individual-dotenv-secret",
+            })
+            {
+                Assert.DoesNotContain(value, stdout.ToString(), StringComparison.Ordinal);
+                Assert.DoesNotContain(value, stderr.ToString(), StringComparison.Ordinal);
+                Assert.DoesNotContain(value, resultJson, StringComparison.Ordinal);
+                Assert.DoesNotContain(value, manifestJson, StringComparison.Ordinal);
+            }
         }
         finally
         {
@@ -420,17 +513,23 @@ public sealed class AutomationContextCliTests
               - run: {{(OperatingSystem.IsWindows() ? "verify.cmd" : "sh verify.sh")}}
         """;
 
-    private static string BuildDotEnvConfig() =>
+    private static string BuildDotEnvConfig(
+        bool loadFiles = true,
+        bool requireIndividualFromDotEnv = false) =>
         $$"""
         $schema: https://raw.githubusercontent.com/agile-north/rexo/schema/v1.0/rexo.schema.json
         schemaVersion: "1.0"
         name: dotenv-context-cli-test
+        runtime:
+          environment:
+            loadFiles: {{loadFiles.ToString().ToLowerInvariant()}}
         outputs:
           ci:
             emit: true
         secrets:
           collections:
             application:
+              required: {{(!requireIndividualFromDotEnv).ToString().ToLowerInvariant()}}
               providerChain:
                 - provider: env
                   runtime: local
@@ -438,9 +537,14 @@ public sealed class AutomationContextCliTests
                   stripPrefix: true
                   include: [APP_API_KEY]
               mapToEnv: true
+          items:
+            individualFromDotEnv:
+              env: APP_INDIVIDUAL_DOTENV_SECRET
+              required: false
+              mapToEnv: INDIVIDUAL_DOTENV_SECRET
         commands:
           test-dotenv:
-            requiredSecrets: [API_KEY]
+            requiredSecrets: {{(requireIndividualFromDotEnv ? "[individualFromDotEnv]" : "[API_KEY]")}}
             steps:
               - run: {{(OperatingSystem.IsWindows() ? "verify-dotenv.cmd" : "sh verify-dotenv.sh")}}
         """;
@@ -465,9 +569,13 @@ public sealed class AutomationContextCliTests
               include: [APP_API_KEY, APP_OPTIONAL_TOKEN]
               optional: [APP_OPTIONAL_TOKEN]
               mapToEnv: true
+          items:
+            individualApiKey:
+              env: APP_INDIVIDUAL_KEY
+              mapToEnv: INDIVIDUAL_API_KEY
         commands:
           test-combined:
-            requiredSecrets: [API_KEY]
+            requiredSecrets: [API_KEY, individualApiKey]
             steps:
               - run: {{(OperatingSystem.IsWindows() ? "verify.cmd" : "sh verify.sh")}}
         """;
@@ -512,10 +620,14 @@ public sealed class AutomationContextCliTests
             if not "%REXO_AUTOMATION_CONTEXT%"=="{{context}}" exit /b 30
             if not "%API_KEY%"=="synthetic-combined-api-key" exit /b 31
             if not "%APP_REGION%"=="synthetic-allowed-region" exit /b 32
-            if defined APP_API_KEY exit /b 33
-            if defined OPTIONAL_TOKEN exit /b 34
-            if defined REXO_UNRELATED_AMBIENT exit /b 35
-            if defined REXO_TEST_PROVIDER_BOOTSTRAP exit /b 36
+            if not "%INDIVIDUAL_API_KEY%"=="synthetic-combined-individual-secret" exit /b 33
+            if defined APP_API_KEY exit /b 34
+            if defined APP_INDIVIDUAL_KEY exit /b 35
+            if defined OPTIONAL_TOKEN exit /b 36
+            if defined APP_OPTIONAL_TOKEN exit /b 37
+            if defined REXO_FILE_ONLY_UNRELATED exit /b 38
+            if defined REXO_UNRELATED_AMBIENT exit /b 39
+            if defined REXO_TEST_PROVIDER_BOOTSTRAP exit /b 40
             echo PASS: isolated automatic secret verified.
             """;
         }
@@ -526,25 +638,31 @@ public sealed class AutomationContextCliTests
             [ "${REXO_AUTOMATION_CONTEXT:-}" = "{{context}}" ]
             [ "${API_KEY:-}" = "synthetic-combined-api-key" ]
             [ "${APP_REGION:-}" = "synthetic-allowed-region" ]
+            [ "${INDIVIDUAL_API_KEY:-}" = "synthetic-combined-individual-secret" ]
             [ -z "${APP_API_KEY+x}" ]
+            [ -z "${APP_INDIVIDUAL_KEY+x}" ]
             [ -z "${OPTIONAL_TOKEN+x}" ]
+            [ -z "${APP_OPTIONAL_TOKEN+x}" ]
+            [ -z "${REXO_FILE_ONLY_UNRELATED+x}" ]
             [ -z "${REXO_UNRELATED_AMBIENT+x}" ]
             [ -z "${REXO_TEST_PROVIDER_BOOTSTRAP+x}" ]
             printf '%s\n' 'PASS: isolated automatic secret verified.'
             """;
     }
 
-    private static string CreateDotEnvVerificationScript() =>
+    private static string CreateDotEnvVerificationScript(bool sentinel = false) =>
         OperatingSystem.IsWindows()
-            ? """
+            ? $$"""
               @echo off
+              {{(sentinel ? "echo ran>child-ran.txt" : string.Empty)}}
               if not "%REXO_AUTOMATION_CONTEXT%"=="awx" exit /b 30
               if not "%API_KEY%"=="synthetic-dotenv-secret" exit /b 31
               echo PASS: dotenv secret verified.
               """
-            : """
+            : $$"""
               #!/bin/sh
               set -eu
+              {{(sentinel ? "printf '%s\\n' ran > child-ran.txt" : string.Empty)}}
               [ "${REXO_AUTOMATION_CONTEXT:-}" = "awx" ]
               [ "${API_KEY:-}" = "synthetic-dotenv-secret" ]
               printf '%s\n' 'PASS: dotenv secret verified.'
@@ -590,6 +708,7 @@ public sealed class AutomationContextCliTests
         Environment.SetEnvironmentVariable("REXO_AUTOMATION_CONTEXT", context);
         Environment.SetEnvironmentVariable("REXO_AUTOMATION_JOB_ID", "5678");
         Environment.SetEnvironmentVariable("APP_API_KEY", "synthetic-combined-api-key");
+        Environment.SetEnvironmentVariable("APP_INDIVIDUAL_KEY", "synthetic-combined-individual-secret");
         Environment.SetEnvironmentVariable("APP_OPTIONAL_TOKEN", null);
         Environment.SetEnvironmentVariable("APP_REGION", "synthetic-allowed-region");
         Environment.SetEnvironmentVariable("REXO_UNRELATED_AMBIENT", "synthetic-unrelated-value");

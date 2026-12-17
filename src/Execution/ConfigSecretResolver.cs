@@ -7,11 +7,13 @@ using Rexo.Ci;
 using Rexo.Core.Abstractions;
 using Rexo.Core.Models;
 using Rexo.Execution.Secrets;
+using Rexo.Templating;
 
 internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
 {
     private readonly RepoConfig _config;
     private readonly IReadOnlyDictionary<string, string> _fileEnvironment;
+    private readonly Dictionary<string, string?> _selectorInputs = new(StringComparer.Ordinal);
     private readonly SecretProviderRegistry _providers;
     private readonly SemaphoreSlim _resolutionGate = new(1, 1);
     private readonly ConcurrentDictionary<string, SecretResolution> _cache = new(StringComparer.OrdinalIgnoreCase);
@@ -203,6 +205,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
         _activateEnvironmentCollections = activateEnvironmentCollections;
         var items = _config.Secrets?.Items;
         var requiredNameSet = new HashSet<string>(requiredNames, StringComparer.OrdinalIgnoreCase);
+        errors.AddRange(ValidateSelectorConfigurations());
         errors.AddRange(ValidateCollectionConfigurations());
         if (errors.Count > 0)
         {
@@ -540,7 +543,9 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             if (!result.Success)
             {
                 var failureKind = NormalizeCollectionFailureKind(result.FailureKind);
-                if (IsNonRecoverableCollectionFailure(failureKind) || required)
+                var selectorFailure = result.SafeDiagnostic &&
+                    result.Error?.StartsWith("Dynamic selector ", StringComparison.Ordinal) == true;
+                if (IsNonRecoverableCollectionFailure(failureKind) || required || selectorFailure && neededByCommand)
                 {
                     errors.Add(new RexoError(ErrorCodes.SecretResolutionFailed,
                         $"Secret collection '{name}' could not be resolved ({GetCollectionFailureDiagnostic(result, failureKind)}).")
@@ -863,11 +868,33 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             var settings = automatic
                 ? null
                 : MergeProviderSettings(providerConfig?.Settings, collection.Settings, route.Settings);
+            var selector = route.Selector ?? collection.Selector;
+            var dynamicSelector = !IsEnvironmentBackedCollectionProvider(providerType) &&
+                selector?.Contains("{{", StringComparison.Ordinal) == true;
+            if (dynamicSelector)
+            {
+                var resolved = TemplateRenderer.ResolveSelector(selector!, GetSelectorInput);
+                if (!resolved.Success)
+                {
+                    var failure = new SecretCollectionResolution(
+                        false, providerType, "none",
+                        error: SelectorFailureMessage(resolved),
+                        failureKind: SecretCollectionFailureKind.MissingSource,
+                        safeDiagnostic: true,
+                        providerRef: route.ProviderRef,
+                        route: route.Runtime ?? "default");
+                    _collectionCache[collectionName] = failure;
+                    return failure;
+                }
+
+                selector = resolved.Value;
+            }
+
             var request = new SecretCollectionRequest(
                 collectionName,
                 providerType,
                 route.ProviderRef,
-                route.Selector ?? collection.Selector,
+                selector,
                 Auth: providerConfig?.Auth,
                 Settings: settings,
                 FileEnvironment: _fileEnvironment,
@@ -902,6 +929,10 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             {
                 candidate = await collectionProvider.ResolveCollectionAsync(request, cancellationToken);
             }
+            catch (OperationCanceledException) when (dynamicSelector && cancellationToken.IsCancellationRequested)
+            {
+                throw new OperationCanceledException("Secret collection resolution was cancelled.", cancellationToken);
+            }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
@@ -920,6 +951,16 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            if (dynamicSelector)
+            {
+                candidate = new SecretCollectionResolution(
+                    candidate.Success, providerType, providerType, candidate.Members,
+                    error: candidate.Success ? null : DescribeCollectionFailure(NormalizeCollectionFailureKind(candidate.FailureKind)),
+                    failureKind: candidate.FailureKind,
+                    providerRef: route.ProviderRef,
+                    route: route.Runtime ?? "default");
+            }
+
             if (candidate.Success)
             {
                 var processed = await ProcessCollectionCandidateAsync(
@@ -936,7 +977,7 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
                     return processed;
                 }
 
-                var failure = SanitizeCollectionFailure(processed, route, allowSafeDiagnostic: true);
+                var failure = SanitizeCollectionFailure(processed, route, allowSafeDiagnostic: !dynamicSelector);
                 firstFailure ??= failure;
                 if (IsNonRecoverableCollectionFailure(failure.FailureKind))
                 {
@@ -1029,6 +1070,103 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
 
         return candidates;
     }
+
+    internal List<RexoError> ValidateSelectorConfigurations()
+    {
+        var errors = new List<RexoError>();
+        ValidateSelectors(_config.Secrets, "secrets", errors);
+        if (_config.Environments is not null)
+        {
+            foreach (var (name, environment) in _config.Environments)
+            {
+                ValidateSelectors(environment.Secrets, $"environments.{name}.secrets", errors);
+            }
+        }
+
+        return errors;
+    }
+
+    private static void ValidateSelectors(RepoSecretsConfig? secrets, string path, List<RexoError> errors)
+    {
+        void Check(string? selector, string source)
+        {
+            if (selector is null)
+            {
+                return;
+            }
+
+            var result = TemplateRenderer.ValidateSelector(selector);
+            if (!result.Success)
+            {
+                errors.Add(new RexoError(
+                    ErrorCodes.ConfigSchemaInvalid,
+                    $"Invalid selector expression in {source}: {result.Failure.ToString().ToLowerInvariant()}.")
+                {
+                    Source = source,
+                    SuggestedFix = "Use environment references and supported explicit default or coalesce fallbacks.",
+                });
+            }
+        }
+
+        if (secrets?.Defaults?.ProviderChain is { } defaults)
+        {
+            for (var index = 0; index < defaults.Count; index++)
+            {
+                Check(defaults[index].Selector, $"{path}.defaults.providerChain[{index}].selector");
+            }
+        }
+
+        if (secrets?.Items is { } items)
+        {
+            foreach (var (name, item) in items)
+            {
+                Check(item.Selector, $"{path}.items.{name}.selector");
+                if (item.ProviderChain is { } routes)
+                {
+                    for (var index = 0; index < routes.Count; index++)
+                    {
+                        Check(routes[index].Selector, $"{path}.items.{name}.providerChain[{index}].selector");
+                    }
+                }
+            }
+        }
+
+        if (secrets?.Collections is { } collections)
+        {
+            foreach (var (name, collection) in collections)
+            {
+                Check(collection.Selector, $"{path}.collections.{name}.selector");
+                if (collection.ProviderChain is { } routes)
+                {
+                    for (var index = 0; index < routes.Count; index++)
+                    {
+                        Check(routes[index].Selector, $"{path}.collections.{name}.providerChain[{index}].selector");
+                    }
+                }
+            }
+        }
+    }
+
+    private string? GetSelectorInput(string name)
+    {
+        if (!_selectorInputs.TryGetValue(name, out var value))
+        {
+            value = Environment.GetEnvironmentVariable(name)
+                ?? (_fileEnvironment.TryGetValue(name, out var fromFile) ? fromFile : null);
+            _selectorInputs.Add(name, value);
+        }
+
+        return value;
+    }
+
+    private static string SelectorFailureMessage(SelectorTemplateResult result) =>
+        result.Failure switch
+        {
+            SelectorTemplateFailure.MissingInput =>
+                $"Dynamic selector input '{result.Input}' is missing or empty.",
+            SelectorTemplateFailure.UnsafeValue => "Dynamic selector value is unsafe.",
+            _ => "Dynamic selector expression is invalid.",
+        };
 
     internal List<RexoError> ValidateCollectionConfigurations()
     {
@@ -1763,76 +1901,158 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             var effectiveEnvName = automatic
                 ? candidate.Route.Env ?? candidate.Route.Selector ?? item.Env ?? item.Selector ?? name
                 : envName ?? selector ?? item.Env ?? item.Selector ?? name;
-            SecretResolution result;
-            if (automatic)
+            var environmentLookup = automatic || providerType.Equals("env", StringComparison.OrdinalIgnoreCase);
+            var selectedFromSelector = automatic
+                ? candidate.Route.Env is null &&
+                  (candidate.Route.Selector is not null || item.Env is null && item.Selector is not null)
+                : environmentLookup
+                    ? candidate.Route.Env is null && item.Env is null &&
+                      (candidate.Route.Selector is not null || item.Selector is not null)
+                    : candidate.Route.Selector is not null ||
+                      candidate.Route.Env is null && item.Selector is not null;
+            var selectedValue = environmentLookup ? effectiveEnvName : selector;
+            var dynamicSelector = selectedFromSelector &&
+                selectedValue?.Contains("{{", StringComparison.Ordinal) == true;
+            if (dynamicSelector)
             {
-                environmentAttempts!.TryGetValue(effectiveEnvName, out var previousEnvironmentAttempt);
-                var previousRuntimeAttempt = runtimeProviderAttempts?.LastOrDefault(attempt =>
-                    attempt.Provider.Equals(providerType, StringComparison.OrdinalIgnoreCase) &&
-                    attempt.Selector.Equals(effectiveEnvName,
-                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))?.Resolution;
-                result = !automaticAttempts!.Add(effectiveEnvName) && previousEnvironmentAttempt is not null
-                    ? previousEnvironmentAttempt
-                    : await ResolveAutomaticSecretAsync(
-                        name, item, providerType, cachePolicy, effectiveEnvName,
-                        previousEnvironmentAttempt, previousRuntimeAttempt, cancellationToken);
-                cancellationToken.ThrowIfCancellationRequested();
-                if (ReferenceEquals(firstFailure, previousEnvironmentAttempt))
+                var resolved = TemplateRenderer.ResolveSelector(selectedValue!, GetSelectorInput);
+                var gitLabSettings = providerType.Equals("gitlab", StringComparison.OrdinalIgnoreCase)
+                    ? MergeProviderSettings(ResolveProvider(item, candidate.Route.ProviderRef)?.Settings, item.Settings)
+                    : null;
+                var gitLabEnvironment = providerType.Equals("gitlab", StringComparison.OrdinalIgnoreCase) &&
+                    (gitLabSettings?.TryGetValue("mode", out var mode) != true ||
+                     string.IsNullOrWhiteSpace(mode) || mode.Equals("env", StringComparison.OrdinalIgnoreCase));
+                var usesEnvironmentName = environmentLookup || IsRuntimeBackedIndividualProvider(providerType) ||
+                    gitLabEnvironment;
+                if (!resolved.Success ||
+                    usesEnvironmentName && !TemplateRenderer.IsPortableEnvironmentName(resolved.Value!))
                 {
-                    firstFailure = result;
+                    return new SecretResolution(
+                        name, false, null, providerType, "none",
+                        resolved.Success ? "Dynamic selector is not a valid environment variable name." : SelectorFailureMessage(resolved),
+                        false);
                 }
-                environmentAttempts![effectiveEnvName] = result;
-            }
-            else if (providerType.Equals("env", StringComparison.OrdinalIgnoreCase))
-            {
-                var equivalentToAutomatic = candidate.Route.ProviderRef is null &&
-                    item.ProviderRef is null && item.Settings is not { Count: > 0 };
-                if (candidate.IsImplicitEnvironmentFallback &&
-                    automaticAttempts?.Contains(effectiveEnvName) == true &&
-                    environmentAttempts!.TryGetValue(effectiveEnvName, out var previousAutomaticAttempt))
+
+                if (environmentLookup)
                 {
-                    result = previousAutomaticAttempt;
-                }
-                else if (equivalentToAutomatic &&
-                    automaticAttempts?.Contains(effectiveEnvName) == true &&
-                    environmentAttempts!.TryGetValue(effectiveEnvName, out var previous))
-                {
-                    result = previous;
+                    effectiveEnvName = resolved.Value!;
+                    envName = resolved.Value;
                 }
                 else
                 {
-                    result = await ResolveFromEnvironmentAsync(
-                        name, item, providerType, cachePolicy, envName, selector,
-                        safeReferenceErrors: hasAutomaticRoute,
-                        isolateReferenceSettings: candidate.IsImplicitEnvironmentFallback && hasAutomaticRoute,
-                        cancellationToken: cancellationToken);
-                    if (equivalentToAutomatic && environmentAttempts is not null)
+                    selector = resolved.Value;
+                    if (candidate.Route.Env is null && item.Env is null)
                     {
-                        environmentAttempts[effectiveEnvName] = result;
+                        envName = resolved.Value;
+                        effectiveEnvName = resolved.Value!;
                     }
                 }
-                cancellationToken.ThrowIfCancellationRequested();
             }
-            else
-            {
-                result = await ResolveFromProviderAsync(name, item, providerType, cachePolicy, cancellationToken, candidate.Route.ProviderRef, selector);
-                cancellationToken.ThrowIfCancellationRequested();
-                var providerSelector = selector ?? item.Selector ?? item.Env ?? name;
-                if (runtimeProviderAttempts is not null &&
-                    IsRuntimeBackedIndividualProvider(providerType) &&
-                    candidate.Route.ProviderRef is null &&
-                    item.ProviderRef is null &&
-                    item.Settings is not { Count: > 0 } &&
-                    providerSelector.Equals(effectiveEnvName,
-                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                {
-                    runtimeProviderAttempts.Add(new RuntimeProviderAttempt(providerType, providerSelector, result));
-                }
 
-                if (hasAutomaticRoute && !result.Success)
+            SecretResolution result;
+            try
+            {
+                if (automatic)
                 {
-                    result = result with { Error = $"Secret '{name}' could not be resolved from provider '{providerType}'." };
+                    environmentAttempts!.TryGetValue(effectiveEnvName, out var previousEnvironmentAttempt);
+                    var previousRuntimeAttempt = runtimeProviderAttempts?.LastOrDefault(attempt =>
+                        attempt.Provider.Equals(providerType, StringComparison.OrdinalIgnoreCase) &&
+                        attempt.Selector.Equals(effectiveEnvName,
+                            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))?.Resolution;
+                    result = !automaticAttempts!.Add(effectiveEnvName) && previousEnvironmentAttempt is not null
+                        ? previousEnvironmentAttempt
+                        : await ResolveAutomaticSecretAsync(
+                            name, item, providerType, cachePolicy, effectiveEnvName,
+                            previousEnvironmentAttempt, previousRuntimeAttempt, cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (dynamicSelector)
+                    {
+                        result = SanitizeDynamicSecretResult(result, name, providerType);
+                    }
+                    if (ReferenceEquals(firstFailure, previousEnvironmentAttempt))
+                    {
+                        firstFailure = result;
+                    }
+                    environmentAttempts![effectiveEnvName] = result;
                 }
+                else if (providerType.Equals("env", StringComparison.OrdinalIgnoreCase))
+                {
+                    var equivalentToAutomatic = candidate.Route.ProviderRef is null &&
+                        item.ProviderRef is null && item.Settings is not { Count: > 0 };
+                    if (candidate.IsImplicitEnvironmentFallback &&
+                        automaticAttempts?.Contains(effectiveEnvName) == true &&
+                        environmentAttempts!.TryGetValue(effectiveEnvName, out var previousAutomaticAttempt))
+                    {
+                        result = previousAutomaticAttempt;
+                    }
+                    else if (equivalentToAutomatic &&
+                        automaticAttempts?.Contains(effectiveEnvName) == true &&
+                        environmentAttempts!.TryGetValue(effectiveEnvName, out var previous))
+                    {
+                        result = previous;
+                    }
+                    else
+                    {
+                        result = await ResolveFromEnvironmentAsync(
+                            name, item, providerType, cachePolicy, envName, selector,
+                            safeReferenceErrors: hasAutomaticRoute,
+                            isolateReferenceSettings: candidate.IsImplicitEnvironmentFallback && hasAutomaticRoute,
+                            cancellationToken: cancellationToken);
+                        if (dynamicSelector)
+                        {
+                            result = SanitizeDynamicSecretResult(result, name, providerType);
+                        }
+                        if (equivalentToAutomatic && environmentAttempts is not null)
+                        {
+                            environmentAttempts[effectiveEnvName] = result;
+                        }
+                    }
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+                else
+                {
+                    result = await ResolveFromProviderAsync(name, item, providerType, cachePolicy, cancellationToken, candidate.Route.ProviderRef, selector);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (dynamicSelector)
+                    {
+                        result = SanitizeDynamicSecretResult(result, name, providerType);
+                    }
+                    var providerSelector = selector ?? item.Selector ?? item.Env ?? name;
+                    if (runtimeProviderAttempts is not null &&
+                        IsRuntimeBackedIndividualProvider(providerType) &&
+                        candidate.Route.ProviderRef is null &&
+                        item.ProviderRef is null &&
+                        item.Settings is not { Count: > 0 } &&
+                        providerSelector.Equals(effectiveEnvName,
+                            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    {
+                        runtimeProviderAttempts.Add(new RuntimeProviderAttempt(providerType, providerSelector, result));
+                    }
+
+                    if (hasAutomaticRoute && !result.Success)
+                    {
+                        result = result with { Error = $"Secret '{name}' could not be resolved from provider '{providerType}'." };
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (dynamicSelector)
+            {
+                throw new OperationCanceledException("Secret resolution was cancelled.", cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception) when (dynamicSelector && !cancellationToken.IsCancellationRequested)
+            {
+                result = new SecretResolution(name, false, null, providerType, "none",
+                    $"Secret '{name}' could not be resolved from provider '{providerType}'.", false);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (dynamicSelector)
+            {
+                result = SanitizeDynamicSecretResult(result, name, providerType);
             }
 
             if (result.Success)
@@ -1868,6 +2088,17 @@ internal sealed class ConfigSecretResolver : ISecretResolver, IDisposable
             GetFallbackErrorMessage(name, item),
             false);
     }
+
+    private static SecretResolution SanitizeDynamicSecretResult(SecretResolution result, string name, string providerType) =>
+        result with
+        {
+            Provider = result.Provider.Equals("env", StringComparison.OrdinalIgnoreCase) ||
+                result.Provider.Equals(providerType, StringComparison.OrdinalIgnoreCase)
+                    ? result.Provider
+                    : providerType,
+            Source = result.Source is "env" or "file-env" ? result.Source : providerType,
+            Error = result.Success ? null : $"Secret '{name}' could not be resolved from provider '{providerType}'.",
+        };
 
     private async Task<SecretResolution> ResolveAutomaticSecretAsync(
         string name,

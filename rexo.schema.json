@@ -424,7 +424,7 @@
         },
         "selector": {
           "type": "string",
-          "description": "Selector override for this route."
+          "description": "Provider-specific literal selector or full/partial {{env.NAME}} substitution. Supports explicit ??, default(...) and coalesce(...) fallbacks using environment references or quoted literals; missing inputs fail the attempted route."
         },
         "env": {
           "type": "string",
@@ -449,7 +449,7 @@
       "properties": {
         "providerRef": { "type": "string", "description": "Reference to a named provider declared under secrets.providers." },
         "provider": { "type": "string", "description": "Inline provider type or auto; automatic collections require a prefix or non-empty include. awx and ansible read explicitly supplied environment values." },
-        "selector": { "type": "string", "description": "Selector override for this route." },
+        "selector": { "type": "string", "description": "Provider-specific literal selector or full/partial {{env.NAME}} substitution. Supports explicit ??, default(...) and coalesce(...) fallbacks using environment references or quoted literals; missing inputs fail the attempted route." },
         "runtime": {
           "type": "string",
           "enum": ["any", "local", "ci", "unknown", "github-actions", "azure-devops", "gitlab-ci", "bitbucket-pipelines", "awx", "ansible"],
@@ -508,7 +508,7 @@
         },
         "selector": {
           "type": "string",
-          "description": "Provider selector/key/path used to resolve the secret."
+          "description": "Provider-specific literal selector or full/partial {{env.NAME}} substitution. Supports explicit ??, default(...) and coalesce(...) fallbacks using environment references or quoted literals; missing inputs fail the attempted route."
         },
         "env": {
           "type": "string",
@@ -572,7 +572,7 @@
           "items": { "$ref": "#/$defs/secretCollectionRouteConfig" },
           "description": "Ordered runtime-aware collection routes; auto selects an eligible environment-backed provider at its position."
         },
-        "selector": { "type": "string", "minLength": 1, "description": "Provider-specific collection identifier." },
+        "selector": { "type": "string", "minLength": 1, "description": "Provider-specific literal selector or full/partial {{env.NAME}} substitution. Supports explicit ??, default(...) and coalesce(...) fallbacks using environment references or quoted literals; missing inputs fail the attempted route." },
         "prefix": { "type": "string", "minLength": 1, "description": "Filter source members by this name prefix." },
         "stripPrefix": { "type": "boolean", "default": false, "description": "Remove the matching prefix from imported logical names." },
         "include": {

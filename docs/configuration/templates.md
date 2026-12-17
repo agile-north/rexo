@@ -2,6 +2,9 @@
 
 Use dynamic variables and filters in `run` step commands.
 
+Secret selectors use a deliberately restricted, strict subset of this syntax; see
+[dynamic secret selectors](secrets.md#dynamic-secret-selectors).
+
 Containerized run-step fields also support the same template sources, including
 `container.image`, `container.dockerfile`, `container.context`, `container.workingDirectory`,
 `container.entrypoint`, `container.env.*`, and `container.build.args.*`.

@@ -32,6 +32,7 @@ logical execution-environment selection and do not isolate Rexo-managed tools or
 For CLI config overrides, see [CLI Overrides](./overrides.md).
 
 For credential configuration, see [Secrets](./secrets.md) for individual items and shared concepts, and [Secret Collections](./secret-collections.md) for bulk provider imports, property defaults, provider capabilities and examples.
+For portable provider source identifiers, see [dynamic secret selectors](secrets.md#dynamic-secret-selectors).
 
 For AWX and standalone Ansible execution context, secret providers, and structured workflow results,
 see the [AWX and Ansible integration guide](../integrations/ansible.md).

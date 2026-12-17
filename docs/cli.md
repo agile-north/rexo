@@ -55,6 +55,9 @@ Inspection is not command execution. It can still load config and policy sources
 
 See [configuration reference](configuration/README.md), [secrets](configuration/secrets.md), [secret collections](configuration/secret-collections.md), [environments](configuration/environments.md), and the [AWX and Ansible integration guide](integrations/ansible.md) for details. `rx config resolved` without provenance is not a guarantee that all sensitive configuration values are redacted; handle results as potentially sensitive.
 
+`rx check` validates [dynamic selector](configuration/secrets.md#dynamic-secret-selectors)
+syntax without provider access; active secret diagnostics also resolve their inputs.
+
 For opt-in `provider: auto`, `rx config explain` retains the authored directive.
 Secret doctor and preflight report the detected runtime and preferred provider for
 an applicable automatic route; successful results identify the actual provider/source.

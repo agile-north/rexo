@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 using Rexo.Core.Abstractions;
 using Rexo.Core.Models;
 
-public sealed class TemplateRenderer : ITemplateRenderer
+public sealed partial class TemplateRenderer : ITemplateRenderer
 {
     private static readonly Regex ExpressionPattern =
         new(@"\{\{([^}]+)\}\}", RegexOptions.Compiled, TimeSpan.FromSeconds(5));
@@ -555,17 +555,22 @@ public sealed class TemplateRenderer : ITemplateRenderer
     }
 
     private static string ResolveCoalescedValue(IReadOnlyList<string> filterArgs, Dictionary<string, object?> root, ExecutionContext context)
+        => ResolveFirstNonEmpty(filterArgs, candidate => ResolveOperand(candidate, root, context)) ?? string.Empty;
+
+    private static string? ResolveFirstNonEmpty(
+        IReadOnlyList<string> candidates,
+        Func<string, string?> resolve)
     {
-        for (var i = 0; i < filterArgs.Count; i++)
+        for (var i = 0; i < candidates.Count; i++)
         {
-            var value = ResolveOperand(filterArgs[i], root, context);
-            if (!IsEmptyValue(value))
+            var value = resolve(candidates[i]);
+            if (value is not null && !IsEmptyValue(value))
             {
                 return value;
             }
         }
 
-        return string.Empty;
+        return null;
     }
 
     private static bool IsEmptyValue(string value) => string.IsNullOrWhiteSpace(value);

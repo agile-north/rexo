@@ -1,5 +1,8 @@
 # Runtime Configuration
 
+Selector inputs remain available to Rexo even when child-process inheritance is disabled;
+see [dynamic secret selectors](secrets.md#dynamic-secret-selectors). Configuration
+
 Configure runtime behavior, run-step environments, output paths, and push policies.
 
 ---

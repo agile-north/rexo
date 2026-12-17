@@ -1249,6 +1249,74 @@ public sealed class SecretsExecutionTests
     }
 
     [Theory]
+    [InlineData("{{env.REXO_CHECK_MISSING}}", true)]
+    [InlineData("{{secrets.invalid}}", false)]
+    [InlineData("{{env.INVALID | upper}}", false)]
+    public async Task CheckValidatesSelectorSyntaxWithoutResolvingInputs(string selector, bool valid)
+    {
+        var root = Path.Join(Path.GetTempPath(), $"rexo-selector-check-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Join(root, "rexo.yaml"), "schemaVersion: \"1.0\"");
+            var config = CreateConfig("echo unused", new RepoSecretsConfig
+            {
+                Items = new Dictionary<string, RepoSecretConfig>
+                {
+                    ["token"] = new() { Provider = "1password", Selector = selector },
+                },
+            });
+
+            var result = await ExecuteBuiltinCommandAsync(config, root, "check");
+
+            Assert.Equal(valid, result.Success);
+            if (!valid)
+            {
+                Assert.Contains("secrets.items.token.selector", result.Message ?? string.Empty, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("secrets doctor")]
+    [InlineData("secrets preflight")]
+    public async Task ActiveSecretDiagnosticsResolveSelectorsFromRepositoryEnvironment(string command)
+    {
+        var root = Path.Join(Path.GetTempPath(), $"rexo-selector-diagnostics-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Join(root, ".env"),
+                "REXO_DIAGNOSTIC_SELECTOR_INPUT=REXO_DIAGNOSTIC_SELECTED_NAME\nREXO_DIAGNOSTIC_SELECTED_NAME=synthetic-secret");
+            var config = CreateConfig("echo unused", new RepoSecretsConfig
+            {
+                Items = new Dictionary<string, RepoSecretConfig>
+                {
+                    ["token"] = new()
+                    {
+                        Provider = "env",
+                        Selector = "{{env.REXO_DIAGNOSTIC_SELECTOR_INPUT}}",
+                    },
+                },
+            });
+
+            var result = await ExecuteBuiltinCommandAsync(config, root, command);
+
+            Assert.True(result.Success, result.Message);
+            Assert.DoesNotContain("REXO_DIAGNOSTIC_SELECTED_NAME", result.Message ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain("synthetic-secret", JsonSerializer.Serialize(result), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
     [InlineData("local", "env")]
     [InlineData("github", "github-actions")]
     [InlineData("azure", "azure-devops")]

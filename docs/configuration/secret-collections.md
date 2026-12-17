@@ -68,7 +68,7 @@ Collections can be declared under repository or policy `secrets.collections`, or
 | `provider` | string | Inherited provider selection | Inline provider type or opt-in `auto` routing. |
 | `providerRef` | string | Unset | Reference to `secrets.providers.<name>`; reuse named provider settings and authentication. |
 | `providerChain` | array of routes | Inherited default chain, if any | Ordered runtime-aware candidates; may include `provider: auto`. |
-| `selector` | string | Unset | Provider-specific collection identifier; required for 1Password. |
+| `selector` | string | Unset | Provider-specific collection identifier; required for 1Password. Supports [dynamic environment selectors](secrets.md#dynamic-secret-selectors). |
 | `prefix` | string | Unset | Select source names beginning with this prefix. |
 | `stripPrefix` | boolean | `false` | Remove the matching prefix from selected logical names; requires a prefix. |
 | `include` | array of strings | Unset | Select explicit source names; effective members must exist unless listed in `optional`. |

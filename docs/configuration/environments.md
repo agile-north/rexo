@@ -1,7 +1,9 @@
 # Execution Environments
 
 Execution environments provide target-specific variables, settings, and secrets to commands
-that opt into them with `usesEnvironment: true`. They are selected explicitly with `--environment`, by
+that opt into them with `usesEnvironment: true`. They can define
+[dynamic secret selectors](secrets.md#dynamic-secret-selectors) independently of environment
+selection. Environments are selected explicitly with `--environment`, by
 `REXO_ENVIRONMENT`, or automatically from a safe source-branch match. Branch-based
 selection is a convenience, not an authorization boundary.
 

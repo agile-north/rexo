@@ -8,6 +8,116 @@ Choose `secrets.items` for individually configured named secrets, or [secret col
 - mapped runtime environment variables via `mapToEnv` (a variable name for an individual item, a boolean opt-in for a collection)
 - supported named-secret consumers, such as Windows host logon credentials via command/run-step `passwordSecret` and container secret mounts
 
+## Dynamic secret selectors
+
+Selectors can separate the secrets a repository needs from the external source selected
+by its caller. The `selector` on an item, collection, or provider-chain route can be a
+literal provider-specific identifier or contain environment-only expressions:
+
+```yaml
+secrets:
+  items:
+    githubToken:
+      provider: 1password
+      selector: "op://{{env.APP_VAULT}}/GitHub/token"
+      fallbackToEnvironment: false
+      mapToEnv: GITHUB_TOKEN
+  collections:
+    application:
+      provider: 1password
+      selector: "{{env.APP_SECRET_SOURCE ?? env.DEFAULT_SECRET_SOURCE}}"
+      include: [API_KEY, DATABASE_PASSWORD, TELEMETRY_KEY]
+      optional: [TELEMETRY_KEY]
+      mapToEnv: true
+```
+
+For 1Password collections the selector is a Developer Environment ID or name; an ID
+avoids ambiguity. Individual 1Password selectors remain `op://` references. A developer,
+customer, CI job, or AWX/Ansible job supplies its own source identifier through the
+process environment. Provider authentication is separate: setting a selector neither
+authenticates nor selects a Rexo execution environment. Provider permissions, not
+masking, are the authorization boundary.
+
+Expressions may appear as the entire selector or within literal text, and multiple
+expressions may appear in one selector. Allowed operands are portable `env.NAME`
+references and quoted fallback literals. `??` chooses the first non-empty,
+non-whitespace candidate; `default(...)` and `coalesce(...)` apply the same ordering:
+
+For example:
+
+- `"secret/{{env.CUSTOMER_ID}}/{{env.APPLICATION}}"`
+- `"{{env.APP_SECRET_SOURCE | default(env.DEFAULT_SECRET_SOURCE, 'development')}}"`
+- `"{{env.APP_SECRET_SOURCE | coalesce(env.ORG_SOURCE, env.DEFAULT_SECRET_SOURCE)}}"`
+
+Only the selected candidate is read. An explicit constant fallback such as
+`'development'` can unintentionally select a different source; avoid it when production
+or customer isolation requires explicit selection. Fallback handles missing inputs,
+not provider retrieval errors. Provider failures follow the configured provider chain;
+they do not retry alternate expression candidates.
+
+Unlike ordinary command templates, selector expressions are strict. Unsupported
+namespaces (including `secrets`, `vars`, `settings`, `args`, `repo`, and `environment`),
+transformations, conditions, and arbitrary functions are rejected. Only `??` or a
+single `default`/`coalesce` filter is supported in an expression; do not combine them.
+Every expression must resolve, and unsafe option-like selectors, control characters,
+and empty results are rejected before invoking the provider. Values are not recursively
+rendered or transformed. Selector inputs are locators, not application secret values.
+
+Inputs use the same lookup as `{{env.NAME}}`: process environment first, then
+`.rexo/.env`, then root `.env`. A present empty or whitespace-only process value does
+not fall through to the same name in a file, but permits an explicitly declared
+fallback candidate. `runtime.environment.loadFiles: false` disables both files.
+The Rexo process can read its environment even with child inheritance disabled;
+reading a selector does not itself put it in a child process. Configure platform
+environment inputs appropriately and map only required application values.
+
+Resolution happens only for an applicable attempted route, after configuration merge
+and environment activation. An unresolved selector terminates that logical entry's
+provider chain, without an implicit environment fallback. Required entries fail
+preflight; optional entries do not publish values. An `env` item selector identifies
+the variable to look up, rather than the application secret itself. Environment-backed
+collections continue to use `prefix` and `include`, not selectors. Collection default
+chains do not inherit individual-secret selectors.
+
+For local 1Password and CI automatic routing:
+
+```yaml
+secrets:
+  collections:
+    application:
+      providerChain:
+        - provider: 1password
+          runtime: local
+          selector: "{{env.APP_SECRET_SOURCE}}"
+        - provider: auto
+          runtime: ci
+      include: [API_KEY, DATABASE_PASSWORD]
+      mapToEnv: true
+```
+
+CI, AWX and Ansible must inject their inputs explicitly; automatic routing is still
+environment-backed and does not discover external stores. For an authenticated `exec`
+collection, use `selector: "secret/{{env.CUSTOMER_ID}}/{{env.APPLICATION}}"` with
+`settings.command: vault`, `settings.args: [kv, get, "-format=json", "{selector}"]`
+and `settings.valuePath: data.data`. Arguments are passed without shell expansion.
+See [exec collections](secret-collections.md#exec).
+
+Environment-specific collections may each declare their own selector, for example
+`environments.development.secrets.collections.application.selector:
+"{{env.DEVELOPMENT_SECRET_SOURCE}}"` and a production equivalent. Only activated
+environment credentials are retrieved; commands must opt into `usesEnvironment`.
+See [environment secret collections](environments.md).
+
+`rx check` validates syntax without fetching secrets or requiring selector inputs.
+`rx secrets doctor` and `rx secrets preflight` actively resolve providers and report
+missing inputs without displaying resolved selector values. If a selector fails,
+check for a missing or empty variable, disabled dotenv loading, unsupported syntax,
+or exhausted fallback candidates. If selection succeeds but retrieval fails, check
+the provider-specific identifier, authentication, permissions, and required collection
+members. Rexo suppresses resolved selector values in its diagnostics, but external
+providers can receive selectors as process arguments; do not treat them as credentials
+or assume masking hides them from other processes.
+
 ## Secret resolution and run-step environments
 
 Resolving a secret is distinct from exposing it to a command. A secret provider

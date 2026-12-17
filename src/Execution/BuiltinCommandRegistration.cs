@@ -56,7 +56,7 @@ public static class BuiltinCommandRegistration
             Task.FromResult(RunCompletion(invocation, config)));
 
         registry.RegisterBuiltin("secrets doctor", async (invocation, ct) =>
-            await RunSecretsDoctorAsync(invocation, config, resolveProviders: true, ct));
+            await RunSecretsDoctorAsync(invocation, config, resolveProviders: true, ct, doctor: true));
 
         registry.RegisterBuiltin("secrets preflight", async (invocation, ct) =>
             await RunSecretsDoctorAsync(invocation, config, resolveProviders: true, ct));
@@ -555,11 +555,16 @@ public static class BuiltinCommandRegistration
         }
 
         var secrets = config?.Secrets;
-        if (secrets?.Collections is { Count: > 0 })
+        if (config is not null)
         {
             using var resolver = new ConfigSecretResolver(
-                config!, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+                config, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
                 SecretProviderRegistry.CreateDefault());
+            foreach (var error in resolver.ValidateSelectorConfigurations())
+            {
+                findings.Add(new CheckFinding("secrets.configuration.invalid", "error", error.Message));
+            }
+
             if (resolver.HasAutomaticCollectionRoutes())
             {
                 foreach (var error in resolver.ValidateCollectionConfigurations())
@@ -1375,10 +1380,11 @@ public static class BuiltinCommandRegistration
         CommandInvocation invocation,
         RepoConfig? config,
         bool resolveProviders,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool doctor = false)
     {
-        var commandName = resolveProviders ? "secrets preflight" : "secrets doctor";
-        var title = resolveProviders ? "Secrets preflight:" : "Secrets doctor:";
+        var commandName = doctor ? "secrets doctor" : "secrets preflight";
+        var title = doctor ? "Secrets doctor:" : "Secrets preflight:";
         if (config is null)
         {
             return CommandResult.Ok(commandName, $"{title}\n  No configured secrets found.");

@@ -235,6 +235,11 @@ when you need to verify that required secret providers can currently resolve the
 
 Use `secrets.items` for per-item selectors, aliases and cache policies; use
 `secrets.collections` for bulk imports. Both share a flat logical namespace.
+Selectors may use strict environment expressions such as
+`"{{env.APP_SECRET_SOURCE ?? env.DEFAULT_SECRET_SOURCE}}"`; see
+the [dynamic selector reference](https://github.com/agile-north/rexo/blob/release/next/docs/configuration/secrets.md#dynamic-secret-selectors).
+Do not use secret, settings, or execution namespaces in selectors. Provider
+authentication and execution-environment selection remain separate.
 `auto` is an opt-in routing directive for items, collections and their explicit or
 inherited provider chains; the default remains `env`.
 

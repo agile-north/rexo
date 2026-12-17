@@ -1,5 +1,9 @@
 # AWX and Ansible integration
 
+AWX and Ansible can inject environment inputs for
+[dynamic secret selectors](../configuration/secrets.md#dynamic-secret-selectors);
+this does not authenticate a provider or change Rexo environment selection.
+
 Rexo can run as a child process of AWX, Ansible Automation Controller, or standalone Ansible. The
 playbook supplies an explicit process-environment marker and any optional metadata; Rexo then
 uses its existing execution context, secret providers, structured results, and output mechanisms.
